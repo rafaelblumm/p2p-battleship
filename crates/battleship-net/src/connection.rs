@@ -142,6 +142,12 @@ impl Connection {
         self.peer
     }
 
+    /// The configured socket itself (for tests that script a peer by hand).
+    #[cfg(test)]
+    pub(crate) fn into_stream(self) -> TcpStream {
+        self.stream
+    }
+
     /// Splits into a reader half and a writer half that share the socket and
     /// can be used from different threads.
     pub fn split(self) -> io::Result<(ConnReader, ConnWriter)> {

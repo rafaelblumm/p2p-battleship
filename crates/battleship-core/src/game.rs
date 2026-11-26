@@ -84,6 +84,8 @@ pub enum Input {
     ConnectionLost,
     /// A new connection to the same peer is up.
     Reconnected,
+    /// The reconnection window ran out: the game is abandoned.
+    ReconnectFailed,
     /// The player wants to leave.
     Quit,
 }
@@ -353,6 +355,17 @@ impl Game {
             }
             Input::ConnectionLost if self.in_game() => self.pause(&mut out),
             Input::Reconnected if self.phase == Phase::Pausado => self.on_reconnected(&mut out),
+            Input::ReconnectFailed if self.phase == Phase::Pausado => {
+                out.push(log(
+                    LogLevel::Warn,
+                    "could not reconnect in time, abandoning the game".into(),
+                ));
+                self.close(
+                    false,
+                    "the connection could not be restored; game abandoned",
+                    &mut out,
+                );
+            }
             other => out.push(log(
                 LogLevel::Debug,
                 format!("{other:?} not handled in {}", self.phase),
@@ -2180,5 +2193,24 @@ mod tests {
         assert!(lines[0].starts_with("FROTA "));
         assert_eq!(lines[1], "TCHAU");
         assert!(matches!(game.view().verification.as_deref(), Some([_, ..])));
+    }
+
+    #[test]
+    fn reconnect_failed_abandons_a_paused_game() {
+        let mut game = started(Role::Guest);
+        assert!(
+            game.handle(Input::ReconnectFailed)
+                .iter()
+                .all(|o| matches!(o, Output::Log(..))),
+            "ignored unless paused"
+        );
+        game.handle(Input::ConnectionLost);
+        let out = game.handle(Input::ReconnectFailed);
+        assert!(sent(&out).is_empty(), "nobody to say TCHAU to");
+        assert!(closes(&out));
+        assert!(
+            matches!(ui(&out).last(), Some(UiEvent::Closed { reason }) if reason.contains("abandoned"))
+        );
+        assert_eq!(game.phase(), Phase::Encerrado);
     }
 }
