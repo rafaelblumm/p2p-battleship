@@ -2,8 +2,10 @@
 
 pub mod coord;
 pub mod fleet;
+pub mod protocol;
 pub mod role;
 
 pub use coord::{BOARD_SIZE, Coord, CoordError};
 pub use fleet::{Fleet, FleetBuilder, FleetError, Orientation, PlacementError, Ship, ShipKind};
+pub use protocol::{ErrorReason, Message, ParseError, ShotResult};
 pub use role::Role;
