@@ -142,6 +142,12 @@ impl Connection {
         self.peer
     }
 
+    /// The configured socket itself (for tests that script a peer by hand).
+    #[cfg(test)]
+    pub(crate) fn into_stream(self) -> TcpStream {
+        self.stream
+    }
+
     /// Splits into a reader half and a writer half that share the socket and
     /// can be used from different threads.
     pub fn split(self) -> io::Result<(ConnReader, ConnWriter)> {
@@ -193,7 +199,18 @@ impl ConnWriter {
     /// Closes the connection in both directions. A reader thread blocked on
     /// this socket wakes up with EOF, so this is how the session stops it.
     pub fn shutdown(&self) -> io::Result<()> {
-        match self.stream.shutdown(Shutdown::Both) {
+        self.shutdown_how(Shutdown::Both)
+    }
+
+    /// Stops sending (the peer reads EOF after the data already written)
+    /// but keeps receiving: a graceful close, so the last lines are not lost
+    /// to a reset.
+    pub fn shutdown_write(&self) -> io::Result<()> {
+        self.shutdown_how(Shutdown::Write)
+    }
+
+    fn shutdown_how(&self, how: Shutdown) -> io::Result<()> {
+        match self.stream.shutdown(how) {
             // Already closed by the peer: nothing left to do.
             Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(()),
             other => other,
@@ -232,7 +249,10 @@ mod tests {
     fn host_and_guest_exchange_lines_both_ways() {
         let (host, addr) = loopback_host();
         let guest = thread::spawn(move || connect(addr).unwrap());
-        let host_conn = host.accept_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let host_conn = host
+            .accept_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
         let guest_conn = guest.join().unwrap();
 
         let (host_r, mut host_w) = host_conn.split().unwrap();
@@ -249,7 +269,10 @@ mod tests {
     fn streams_have_keepalive_and_nodelay() {
         let (host, addr) = loopback_host();
         let guest_conn = connect(addr).unwrap();
-        let host_conn = host.accept_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let host_conn = host
+            .accept_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
 
         for conn in [&host_conn, &guest_conn] {
             let sock = SockRef::from(&conn.stream);
@@ -270,7 +293,11 @@ mod tests {
     fn accept_timeout_returns_none_when_nobody_connects() {
         let (host, _) = loopback_host();
         let start = Instant::now();
-        assert!(host.accept_timeout(Duration::from_millis(150)).unwrap().is_none());
+        assert!(
+            host.accept_timeout(Duration::from_millis(150))
+                .unwrap()
+                .is_none()
+        );
         assert!(start.elapsed() >= Duration::from_millis(150));
     }
 
@@ -279,13 +306,19 @@ mod tests {
         let (host, addr) = loopback_host();
 
         let first = connect(addr).unwrap();
-        let host_first = host.accept_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let host_first = host
+            .accept_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
         drop(first);
         let (host_r, _host_w) = host_first.split().unwrap();
         assert_eq!(read_line(host_r), "", "host sees EOF when the guest drops");
 
         let second = connect(addr).unwrap();
-        let host_second = host.accept_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let host_second = host
+            .accept_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
         let (_, mut guest_w) = second.split().unwrap();
         guest_w.write_all(b"RETOMAR 3 2\n").unwrap();
         let (host_r, _) = host_second.split().unwrap();
@@ -296,7 +329,10 @@ mod tests {
     fn writer_shutdown_wakes_blocked_reader() {
         let (host, addr) = loopback_host();
         let _guest = connect(addr).unwrap();
-        let conn = host.accept_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let conn = host
+            .accept_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
         let (reader, writer) = conn.split().unwrap();
 
         let blocked = thread::spawn(move || read_line(reader));
