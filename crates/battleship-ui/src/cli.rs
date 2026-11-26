@@ -6,44 +6,63 @@
 //! ```
 //!
 //! Exactly one of `--escutar` (host) and `--conectar` (guest) is required.
-//! Invalid arguments make clap print a usage message and exit with status 2.
+//! Parsing uses clap; its help and error messages are replaced with
+//! Brazilian Portuguese ones ([`CliError::message`]). Invalid arguments print
+//! the error and the usage line and exit with status 2.
 
+use std::fmt;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 
 use battleship_core::Role;
 use battleship_core::protocol::is_valid_text_field;
-use clap::{ArgGroup, Parser};
+use clap::error::{ContextKind, ErrorKind};
+use clap::{ArgAction, ArgGroup, Parser};
 use serde::{Deserialize, Serialize};
 
 /// Longest nickname accepted, in characters (it is shown on both screens).
 pub const MAX_NICKNAME_CHARS: usize = 20;
 
+const USAGE: &str =
+    "battleship-ui (--escutar PORTA | --conectar IP PORTA) --apelido NOME [--log ARQUIVO]";
+
 #[derive(Debug, Parser)]
 #[command(
     version,
     about = "Batalha naval P2P sobre TCP (protocolo da turma, versão 1).",
+    override_usage = USAGE,
+    help_template = "{about-with-newline}\nUso: {usage}\n\nOpções:\n{options}{after-help}",
+    disable_help_flag = true,
+    disable_version_flag = true,
     group(ArgGroup::new("modo").required(true).args(["escutar", "conectar"])),
     after_help = "Exemplos:\n  \
         battleship-ui --escutar 5000 --apelido ana\n  \
         battleship-ui --conectar 192.168.0.10 5000 --apelido beto --log beto.log"
 )]
 struct Cli {
-    /// Host: wait for the opponent on this TCP port.
+    /// Anfitrião: espera o adversário nesta porta TCP.
     #[arg(long, value_name = "PORTA", value_parser = parse_port)]
     escutar: Option<u16>,
 
-    /// Guest: connect to the host at IP PORTA.
+    /// Convidado: conecta ao anfitrião em IP PORTA.
     #[arg(long, num_args = 2, value_names = ["IP", "PORTA"])]
     conectar: Option<Vec<String>>,
 
-    /// Your nickname, sent to the opponent in OLA.
+    /// Seu apelido, enviado ao adversário no OLA.
     #[arg(long, value_name = "NOME", value_parser = parse_nickname)]
     apelido: String,
 
-    /// Log file [default: battleship-host.log or battleship-guest.log].
+    /// Arquivo de log [padrão: battleship-host.log ou battleship-guest.log].
     #[arg(long, value_name = "ARQUIVO")]
     log: Option<PathBuf>,
+
+    /// Mostra esta ajuda.
+    #[arg(short, long, action = ArgAction::Help)]
+    help: Option<bool>,
+
+    /// Mostra a versão.
+    #[arg(short = 'V', long, action = ArgAction::Version)]
+    version: Option<bool>,
 }
 
 /// Validated arguments.
@@ -63,6 +82,54 @@ pub enum Mode {
     Connect { addr: SocketAddr },
 }
 
+/// Why the arguments were not accepted.
+#[derive(Debug)]
+pub enum CliError {
+    /// Rejected by clap (or `--help` / `--version`, which are not errors).
+    Clap(clap::Error),
+    /// Parsed, but `--conectar` names an address that cannot be used.
+    Address(String),
+}
+
+impl CliError {
+    #[cfg(test)]
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            CliError::Clap(e) => e.kind(),
+            CliError::Address(_) => ErrorKind::ValueValidation,
+        }
+    }
+
+    /// The error in Portuguese, without the usage line.
+    pub fn message(&self) -> String {
+        match self {
+            CliError::Clap(e) => clap_message(e),
+            CliError::Address(message) => message.clone(),
+        }
+    }
+
+    /// Prints help or version (exit 0) or the error and usage (exit 2).
+    pub fn exit(self) -> ! {
+        if let CliError::Clap(e) = &self
+            && matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion)
+        {
+            e.exit()
+        }
+        eprintln!("{self}");
+        std::process::exit(2)
+    }
+}
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "erro: {}\n\nUso: {USAGE}\n\nPara mais informações, use --help.",
+            self.message()
+        )
+    }
+}
+
 impl Config {
     pub fn role(&self) -> Role {
         match self.mode {
@@ -73,27 +140,20 @@ impl Config {
 
     /// Parses the process arguments; prints usage and exits on error.
     pub fn from_args() -> Self {
-        match Self::try_parse_from(std::env::args_os()) {
-            Ok(config) => config,
-            Err(e) => e.exit(),
-        }
+        Self::try_parse_from(std::env::args_os()).unwrap_or_else(|e| e.exit())
     }
 
-    pub fn try_parse_from<I, T>(args: I) -> Result<Self, clap::Error>
+    pub fn try_parse_from<I, T>(args: I) -> Result<Self, CliError>
     where
         I: IntoIterator<Item = T>,
         T: Into<std::ffi::OsString> + Clone,
     {
-        use clap::CommandFactory;
-        let cli = Cli::try_parse_from(args)?;
+        let cli = Cli::try_parse_from(args).map_err(CliError::Clap)?;
         let mode = match (cli.escutar, cli.conectar) {
             (Some(port), None) => Mode::Listen { port },
-            (None, Some(target)) => {
-                let addr = resolve(&target[0], &target[1]).map_err(|msg| {
-                    Cli::command().error(clap::error::ErrorKind::ValueValidation, msg)
-                })?;
-                Mode::Connect { addr }
-            }
+            (None, Some(target)) => Mode::Connect {
+                addr: resolve(&target[0], &target[1]).map_err(CliError::Address)?,
+            },
             // The "modo" group makes these unreachable.
             _ => unreachable!("clap enforces exactly one of --escutar and --conectar"),
         };
@@ -105,26 +165,63 @@ impl Config {
     }
 }
 
+/// clap's error, reworded in Portuguese from the context clap attaches.
+fn clap_message(e: &clap::Error) -> String {
+    let get = |kind| e.get(kind).map(|v| v.to_string());
+    let arg = get(ContextKind::InvalidArg).unwrap_or_default();
+    match e.kind() {
+        ErrorKind::MissingRequiredArgument if arg.contains("--escutar") => {
+            "informe --escutar PORTA (anfitrião) ou --conectar IP PORTA (convidado)".into()
+        }
+        ErrorKind::MissingRequiredArgument => format!("falta o argumento obrigatório {arg}"),
+        ErrorKind::ArgumentConflict => {
+            let other = get(ContextKind::PriorArg).unwrap_or_default();
+            if other == arg {
+                format!("{arg} só pode ser usado uma vez")
+            } else {
+                format!("{arg} não pode ser usado junto com {other}")
+            }
+        }
+        ErrorKind::WrongNumberOfValues => {
+            let expected = get(ContextKind::ExpectedNumValues).unwrap_or_default();
+            let actual = get(ContextKind::ActualNumValues).unwrap_or_default();
+            format!("{arg} precisa de {expected} valores, mas recebeu {actual}")
+        }
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
+            let value = get(ContextKind::InvalidValue).unwrap_or_default();
+            if value.is_empty() && e.kind() == ErrorKind::InvalidValue {
+                return format!("falta o valor de {arg}");
+            }
+            match std::error::Error::source(e) {
+                Some(reason) => format!("valor inválido '{value}' para {arg}: {reason}"),
+                None => format!("valor inválido '{value}' para {arg}"),
+            }
+        }
+        ErrorKind::UnknownArgument => format!("argumento desconhecido: {arg}"),
+        ErrorKind::TooManyValues => {
+            let value = get(ContextKind::InvalidValue).unwrap_or_default();
+            format!("valor a mais '{value}' para {arg}")
+        }
+        _ => "argumentos inválidos".into(),
+    }
+}
+
 fn parse_port(text: &str) -> Result<u16, String> {
     match text.parse::<u16>() {
-        Ok(0) | Err(_) => Err(format!(
-            "invalid port {text:?}: expected a number from 1 to 65535"
-        )),
+        Ok(0) | Err(_) => Err("a porta deve ser um número de 1 a 65535".into()),
         Ok(port) => Ok(port),
     }
 }
 
 fn parse_nickname(text: &str) -> Result<String, String> {
     if !is_valid_text_field(text) {
-        return Err(
-            "the nickname must not be empty, contain control characters, \
-                    or start, end or have two spaces in a row"
-                .into(),
-        );
+        return Err("o apelido não pode ser vazio, ter caracteres de controle, \
+                    nem começar, terminar ou ter dois espaços seguidos"
+            .into());
     }
     if text.chars().count() > MAX_NICKNAME_CHARS {
         return Err(format!(
-            "the nickname is longer than {MAX_NICKNAME_CHARS} characters"
+            "o apelido pode ter no máximo {MAX_NICKNAME_CHARS} caracteres"
         ));
     }
     Ok(text.to_owned())
@@ -132,7 +229,8 @@ fn parse_nickname(text: &str) -> Result<String, String> {
 
 /// `--conectar IP PORTA`: an IP address (or a host name) and a port.
 fn resolve(host: &str, port: &str) -> Result<SocketAddr, String> {
-    let port = parse_port(port).map_err(|e| format!("--conectar: {e}"))?;
+    let port =
+        parse_port(port).map_err(|e| format!("valor inválido '{port}' para --conectar: {e}"))?;
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         return Ok(SocketAddr::new(ip, port));
     }
@@ -140,21 +238,24 @@ fn resolve(host: &str, port: &str) -> Result<SocketAddr, String> {
         .to_socket_addrs()
         .ok()
         .and_then(|mut addrs| addrs.next())
-        .ok_or_else(|| format!("--conectar: cannot resolve host {host:?}"))
+        .ok_or_else(|| format!("não foi possível encontrar o endereço '{host}' de --conectar"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::error::ErrorKind;
     use std::net::{IpAddr, Ipv4Addr};
 
-    fn parse(args: &[&str]) -> Result<Config, clap::Error> {
+    fn parse(args: &[&str]) -> Result<Config, CliError> {
         Config::try_parse_from(std::iter::once("battleship-ui").chain(args.iter().copied()))
     }
 
     fn kind(args: &[&str]) -> ErrorKind {
         parse(args).unwrap_err().kind()
+    }
+
+    fn message(args: &[&str]) -> String {
+        parse(args).unwrap_err().message()
     }
 
     #[test]
@@ -215,17 +316,21 @@ mod tests {
             ErrorKind::MissingRequiredArgument
         );
         assert_eq!(
-            kind(&[
-                "--escutar",
-                "5000",
-                "--conectar",
-                "127.0.0.1",
-                "5000",
-                "--apelido",
-                "ana"
-            ]),
-            ErrorKind::ArgumentConflict
+            message(&["--apelido", "ana"]),
+            "informe --escutar PORTA (anfitrião) ou --conectar IP PORTA (convidado)"
         );
+        let both = [
+            "--escutar",
+            "5000",
+            "--conectar",
+            "127.0.0.1",
+            "5000",
+            "--apelido",
+            "ana",
+        ];
+        assert_eq!(kind(&both), ErrorKind::ArgumentConflict);
+        let text = message(&both);
+        assert!(text.contains("não pode ser usado junto com"), "{text}");
     }
 
     #[test]
@@ -233,6 +338,10 @@ mod tests {
         assert_eq!(
             kind(&["--escutar", "5000"]),
             ErrorKind::MissingRequiredArgument
+        );
+        assert_eq!(
+            message(&["--escutar", "5000"]),
+            "falta o argumento obrigatório --apelido <NOME>"
         );
         for bad in [
             "",
@@ -248,6 +357,11 @@ mod tests {
                 "{bad:?}"
             );
         }
+        assert_eq!(
+            message(&["--escutar", "5000", "--apelido", "abcdefghijklmnopqrstu"]),
+            "valor inválido 'abcdefghijklmnopqrstu' para --apelido <NOME>: \
+             o apelido pode ter no máximo 20 caracteres"
+        );
         assert!(parse(&["--escutar", "5000", "--apelido", "abcdefghijklmnopqrst"]).is_ok());
         assert!(parse(&["--escutar", "5000", "--apelido", "João"]).is_ok());
     }
@@ -266,6 +380,14 @@ mod tests {
                 "{bad:?}"
             );
         }
+        assert_eq!(
+            message(&["--escutar", "0", "--apelido", "a"]),
+            "valor inválido '0' para --escutar <PORTA>: a porta deve ser um número de 1 a 65535"
+        );
+        assert_eq!(
+            message(&["--conectar", "127.0.0.1", "0", "--apelido", "a"]),
+            "valor inválido '0' para --conectar: a porta deve ser um número de 1 a 65535"
+        );
         // Looks like an option to clap; rejected either way.
         assert!(parse(&["--escutar", "-1", "--apelido", "a"]).is_err());
         assert!(parse(&["--escutar", "65535", "--apelido", "a"]).is_ok());
@@ -273,14 +395,16 @@ mod tests {
 
     #[test]
     fn conectar_needs_both_ip_and_port() {
+        assert_eq!(
+            message(&["--conectar", "127.0.0.1", "--apelido", "a"]),
+            "--conectar <IP> <PORTA> precisa de 2 valores, mas recebeu 1"
+        );
         for args in [
-            &["--conectar", "127.0.0.1", "--apelido", "a"][..],
             &["--conectar", "--apelido", "a"][..],
             &["--apelido", "a", "--conectar", "127.0.0.1"][..],
         ] {
-            let err = parse(args).unwrap_err();
-            assert_eq!(err.exit_code(), 2, "{args:?}");
-            assert!(err.to_string().contains("--conectar"), "{args:?}: {err}");
+            let text = message(args);
+            assert!(text.contains("--conectar"), "{args:?}: {text}");
         }
     }
 
@@ -295,28 +419,65 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ValueValidation);
-        assert!(err.to_string().contains("cannot resolve"));
-    }
-
-    #[test]
-    fn unknown_arguments_are_rejected() {
         assert_eq!(
-            kind(&["--escutar", "5000", "--apelido", "a", "--porta", "1"]),
-            ErrorKind::UnknownArgument
+            err.message(),
+            "não foi possível encontrar o endereço 'no-such-host.invalid' de --conectar"
         );
     }
 
     #[test]
-    fn help_mentions_every_option() {
+    fn unknown_arguments_are_rejected() {
+        let args = ["--escutar", "5000", "--apelido", "a", "--porta", "1"];
+        assert_eq!(kind(&args), ErrorKind::UnknownArgument);
+        assert_eq!(message(&args), "argumento desconhecido: --porta");
+    }
+
+    #[test]
+    fn repeated_option_is_reported() {
+        let text = message(&["--escutar", "1", "--escutar", "2", "--apelido", "a"]);
+        assert_eq!(text, "--escutar <PORTA> só pode ser usado uma vez");
+    }
+
+    #[test]
+    fn missing_value_is_reported() {
+        assert_eq!(
+            message(&["--escutar", "5000", "--apelido"]),
+            "falta o valor de --apelido <NOME>"
+        );
+    }
+
+    #[test]
+    fn full_error_text_has_usage_and_hint() {
+        let text = parse(&["--apelido", "ana"]).unwrap_err().to_string();
+        assert!(text.starts_with("erro: informe --escutar"), "{text}");
+        assert!(text.contains(&format!("Uso: {USAGE}")), "{text}");
+        assert!(
+            text.ends_with("Para mais informações, use --help."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn help_is_in_portuguese_and_mentions_every_option() {
         use clap::CommandFactory;
         let help = Cli::command().render_help().to_string();
-        for option in [
+        for part in [
+            "Uso: battleship-ui (--escutar PORTA | --conectar IP PORTA)",
+            "Opções:",
             "--escutar <PORTA>",
             "--conectar <IP> <PORTA>",
             "--apelido <NOME>",
             "--log <ARQUIVO>",
+            "Mostra esta ajuda",
+            "Mostra a versão",
+            "Exemplos:",
         ] {
-            assert!(help.contains(option), "{option} missing from:\n{help}");
+            assert!(help.contains(part), "{part} missing from:\n{help}");
         }
+        for english in ["Usage", "Options", "Print help", "Print version"] {
+            assert!(!help.contains(english), "{english} in:\n{help}");
+        }
+        assert_eq!(kind(&["--help"]), ErrorKind::DisplayHelp);
+        assert_eq!(kind(&["-V"]), ErrorKind::DisplayVersion);
     }
 }

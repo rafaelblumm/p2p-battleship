@@ -614,7 +614,7 @@ fn to_log_level(level: LogLevel) -> log::Level {
 mod tests {
     use super::*;
     use crate::connection::{self, Host};
-    use battleship_core::{Orientation, Role, Ship, ShipKind};
+    use battleship_core::{CloseReason, Orientation, Role, Ship, ShipKind};
     use std::io::{BufRead, BufReader};
     use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 
@@ -725,9 +725,12 @@ mod tests {
         }
     }
 
+    /// The last view sent before the session goes quiet. The view for the
+    /// latest input may still be on its way, so wait until nothing new
+    /// arrives for a moment.
     fn latest_view(handle: &SessionHandle) -> GameView {
         let mut view = None;
-        while let Ok(event) = handle.events.try_recv() {
+        while let Ok(event) = handle.events.recv_timeout(Duration::from_millis(200)) {
             if let SessionEvent::View(v) = event {
                 view = Some(*v);
             }
@@ -846,7 +849,7 @@ mod tests {
         peer.expect("OLA 1 ana");
         drop(peer);
         let event = expect_game_event(&handle, |e| matches!(e, UiEvent::Closed { .. }));
-        assert!(matches!(event, UiEvent::Closed { reason } if reason.contains("connection lost")));
+        assert_eq!(event, UiEvent::Closed { reason: CloseReason::ConnectionLostBeforeStart });
         handle.join().unwrap();
     }
 
@@ -968,7 +971,7 @@ mod tests {
         let lost_at = Instant::now();
         drop(peer);
         let event = expect_game_event(&handle, |e| matches!(e, UiEvent::Closed { .. }));
-        assert!(matches!(event, UiEvent::Closed { reason } if reason.contains("abandoned")));
+        assert_eq!(event, UiEvent::Closed { reason: CloseReason::ReconnectFailed });
         assert!(lost_at.elapsed() >= Duration::from_millis(300));
         handle.join().unwrap();
     }
@@ -1069,7 +1072,7 @@ mod tests {
         drop(peer);
         drop(host);
         let event = expect_game_event(&handle, |e| matches!(e, UiEvent::Closed { .. }));
-        assert!(matches!(event, UiEvent::Closed { reason } if reason.contains("abandoned")));
+        assert_eq!(event, UiEvent::Closed { reason: CloseReason::ReconnectFailed });
         handle.join().unwrap();
     }
 
