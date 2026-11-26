@@ -10,8 +10,13 @@
 //!                                                      (host starts in MinhaVez)
 //! MinhaVez ──Shoot / send TIRO──► AguardandoResultado ──RESULTADO──► VezDoOutro
 //! VezDoOutro ──TIRO / send RESULTADO──► MinhaVez
-//! a RESULTADO with FIM, sent or received ──► Fim
+//! a RESULTADO with FIM, sent or received ──► Fim: send FROTA
+//! Fim ──peer's FROTA / verify, send TCHAU, Close──► Encerrado
 //! ```
+//!
+//! In `Fim` each side reveals its fleet with `FROTA` and checks the peer's
+//! against every `RESULTADO` the peer gave (see [`verify`]), then says
+//! `TCHAU` and closes. A `TCHAU` received at any point ends the game.
 //!
 //! Seq bookkeeping: `my_seq` is the last `TIRO` seq I sent, `peer_seq` the
 //! last one I accepted. Every `RESULTADO` I send is cached by seq, so a
@@ -31,9 +36,10 @@ use std::fmt;
 
 use crate::board::{OwnBoard, OwnBoardView, TargetBoard, TargetBoardView};
 use crate::coord::Coord;
-use crate::fleet::Fleet;
+use crate::fleet::{Fleet, Ship};
 use crate::protocol::{ErrorReason, Message, PROTOCOL_VERSION, ShotResult};
 use crate::role::Role;
+use crate::verify::{Discrepancy, verify};
 
 /// Everything that can happen to the game.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,8 +111,23 @@ pub enum UiEvent {
     ShotRejected { coord: Coord, reason: ShotRejection },
     /// The peer sent `ERRO`.
     PeerError(ErrorReason),
+    /// Someone's last ship sank. My `FROTA` has been sent; the peer's is
+    /// awaited.
+    GameOver(GameOutcome),
+    /// The peer's `FROTA` arrived and was checked against its answers.
+    /// Empty means it played fair.
+    Verified(Vec<Discrepancy>),
     /// The game is over and the connection is closing.
     Closed { reason: String },
+}
+
+/// Who won.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameOutcome {
+    /// I sank the peer's whole fleet (I received `FIM`).
+    Won,
+    /// The peer sank mine (I sent `FIM`).
+    Lost,
 }
 
 /// Why the game refused the player's shot.
@@ -171,6 +192,10 @@ pub struct GameView {
     pub peer_ready: bool,
     /// My shot waiting for its `RESULTADO`, if any.
     pub pending_shot: Option<Coord>,
+    /// Set once the last ship of either fleet sank.
+    pub outcome: Option<GameOutcome>,
+    /// The check of the peer's `FROTA`, once it arrived.
+    pub verification: Option<Vec<Discrepancy>>,
 }
 
 /// One player's side of the game.
@@ -182,6 +207,7 @@ pub struct Game {
     peer_nickname: Option<String>,
     own: Option<OwnBoard>,
     target: TargetBoard,
+    ola_sent: bool,
     pronto_sent: bool,
     peer_ready: bool,
     /// Last `TIRO` seq I sent (0: none yet).
@@ -192,6 +218,8 @@ pub struct Game {
     peer_seq: u32,
     /// Every `RESULTADO` I sent, by seq, with the square it answered.
     answered: BTreeMap<u32, (Coord, ShotResult)>,
+    outcome: Option<GameOutcome>,
+    verification: Option<Vec<Discrepancy>>,
 }
 
 impl Game {
@@ -203,12 +231,15 @@ impl Game {
             peer_nickname: None,
             own: None,
             target: TargetBoard::new(),
+            ola_sent: false,
             pronto_sent: false,
             peer_ready: false,
             my_seq: 0,
             pending: None,
             peer_seq: 0,
             answered: BTreeMap::new(),
+            outcome: None,
+            verification: None,
         }
     }
 
@@ -227,6 +258,8 @@ impl Game {
             fleet_placed: self.own.is_some(),
             peer_ready: self.peer_ready,
             pending_shot: self.pending.map(|(_, coord)| coord),
+            outcome: self.outcome,
+            verification: self.verification.clone(),
         }
     }
 
@@ -281,22 +314,31 @@ impl Game {
     }
 
     fn on_connected(&mut self, out: &mut Vec<Output>) {
-        if self.phase != Phase::Conectando {
+        // The peer's OLA may already have arrived (Posicionando).
+        if !self.before_game() || self.ola_sent {
             out.push(log(
                 LogLevel::Warn,
                 format!("Connected in {}, ignored", self.phase),
             ));
             return;
         }
+        self.ola_sent = true;
         out.push(Output::Send(Message::ola(self.nickname.clone())));
+        self.send_pronto_if_due(out);
     }
 
     fn on_message(&mut self, message: Message, out: &mut Vec<Output>) {
         match (self.phase, message) {
-            (_, Message::Tchau) => {
-                out.push(log(LogLevel::Info, "peer said TCHAU".into()));
-                self.close(false, "the opponent left the game", out);
+            (phase, Message::Tchau) => {
+                out.push(log(LogLevel::Info, format!("peer said TCHAU in {phase}")));
+                let reason = if phase == Phase::Fim {
+                    "the opponent left without revealing its fleet"
+                } else {
+                    "the opponent left the game"
+                };
+                self.close(false, reason, out);
             }
+            (Phase::Fim, Message::Frota(ships)) => self.on_frota(ships, out),
             (_, Message::Erro(reason)) => {
                 out.push(log(
                     LogLevel::Warn,
@@ -345,9 +387,7 @@ impl Game {
         self.phase = Phase::Posicionando;
         out.push(Output::Ui(UiEvent::PeerJoined { nickname }));
         // The fleet may have been placed while the handshake was running.
-        if self.own.is_some() {
-            self.send_pronto(out);
-        }
+        self.send_pronto_if_due(out);
     }
 
     fn on_place_fleet(&mut self, fleet: Fleet, out: &mut Vec<Output>) {
@@ -360,13 +400,19 @@ impl Game {
         }
         out.push(log(LogLevel::Info, "fleet placed".into()));
         self.own = Some(OwnBoard::new(fleet));
-        if self.phase == Phase::Posicionando {
-            self.send_pronto(out);
-        }
-        // In Conectando, PRONTO waits for the peer's OLA.
+        self.send_pronto_if_due(out);
     }
 
-    fn send_pronto(&mut self, out: &mut Vec<Output>) {
+    /// Sends PRONTO once the fleet is placed and both OLAs have gone by:
+    /// PRONTO never precedes either side's OLA.
+    fn send_pronto_if_due(&mut self, out: &mut Vec<Output>) {
+        let due = self.phase == Phase::Posicionando
+            && self.ola_sent
+            && self.own.is_some()
+            && !self.pronto_sent;
+        if !due {
+            return;
+        }
         self.pronto_sent = true;
         out.push(Output::Send(Message::Pronto));
         self.start_if_ready(out);
@@ -446,11 +492,11 @@ impl Game {
             coord: pending,
             result,
         }));
-        self.phase = if result.is_fim() {
-            Phase::Fim
+        if result.is_fim() {
+            self.enter_fim(GameOutcome::Won, out);
         } else {
-            Phase::VezDoOutro
-        };
+            self.phase = Phase::VezDoOutro;
+        }
     }
 
     fn on_tiro(&mut self, seq: u32, coord: Coord, out: &mut Vec<Output>) {
@@ -513,11 +559,48 @@ impl Game {
         ));
         out.push(Output::Send(Message::Resultado { seq, result }));
         out.push(Output::Ui(UiEvent::ShotReceived { coord, result }));
-        self.phase = if result.is_fim() {
-            Phase::Fim
+        if result.is_fim() {
+            self.enter_fim(GameOutcome::Lost, out);
         } else {
-            Phase::MinhaVez
+            self.phase = Phase::MinhaVez;
+        }
+    }
+
+    /// The last ship sank: reveal my fleet and wait for the peer's.
+    fn enter_fim(&mut self, outcome: GameOutcome, out: &mut Vec<Output>) {
+        self.phase = Phase::Fim;
+        self.outcome = Some(outcome);
+        out.push(log(LogLevel::Info, format!("game over: {outcome:?}")));
+        out.push(Output::Ui(UiEvent::GameOver(outcome)));
+        let ships = self
+            .own
+            .as_ref()
+            .expect("in game, so the fleet is placed")
+            .fleet()
+            .ships()
+            .to_vec();
+        out.push(Output::Send(Message::Frota(ships)));
+    }
+
+    /// The peer revealed its fleet: check it, report, say goodbye.
+    fn on_frota(&mut self, ships: Vec<Ship>, out: &mut Vec<Output>) {
+        let found = verify(&ships, self.target.shots());
+        if found.is_empty() {
+            out.push(log(
+                LogLevel::Info,
+                "peer's FROTA matches all its answers".into(),
+            ));
+        }
+        for d in &found {
+            out.push(log(LogLevel::Warn, format!("FROTA check: {d}")));
+        }
+        self.verification = Some(found.clone());
+        out.push(Output::Ui(UiEvent::Verified(found)));
+        let reason = match self.outcome {
+            Some(GameOutcome::Won) => "game over: you won",
+            _ => "game over: you lost",
         };
+        self.close(true, reason, out);
     }
 
     /// Ends the game: optionally says `TCHAU`, then closes.
@@ -690,6 +773,21 @@ mod tests {
         assert_eq!(sent(&out), ["PRONTO"]);
         assert_eq!(ui(&out), [UiEvent::GameStarted { my_turn: false }]);
         assert_eq!(game.phase(), Phase::VezDoOutro);
+    }
+
+    #[test]
+    fn peer_ola_before_connected_still_gets_our_ola_first() {
+        let mut game = Game::new(Role::Guest, "beto");
+        game.handle(recv("OLA 1 ana"));
+        assert_eq!(game.phase(), Phase::Posicionando);
+        let out = game.handle(Input::PlaceFleet(fleet()));
+        assert!(sent(&out).is_empty(), "PRONTO must not precede our OLA");
+        let out = game.handle(Input::Connected);
+        assert_eq!(sent(&out), ["OLA 1 beto", "PRONTO"]);
+        assert!(
+            sent(&game.handle(Input::Connected)).is_empty(),
+            "OLA only once"
+        );
     }
 
     #[test]
@@ -1129,7 +1227,14 @@ mod tests {
                 game.handle(recv(&format!("RESULTADO {seq} AGUA")));
             }
         }
-        assert_eq!(sent(&out), ["RESULTADO 19 AFUNDOU DE FIM"]);
+        assert_eq!(
+            sent(&out),
+            [
+                "RESULTADO 19 AFUNDOU DE FIM",
+                "FROTA PA:A1:H EN:B1:H CR:J8:H CR:C4:V DE:I1:V DE:E6:V",
+            ]
+        );
+        assert_eq!(ui(&out)[1], UiEvent::GameOver(GameOutcome::Lost));
         assert_eq!(game.phase(), Phase::Fim);
         // The peer missed the final answer and resends.
         assert_eq!(
@@ -1147,42 +1252,299 @@ mod tests {
         assert!(game.target.fim());
     }
 
+    // ── End of game ────────────────────────────────────────────────────────
+
+    /// A host that has just won with its first shot (scripted FIM).
+    fn host_that_won() -> Game {
+        let mut game = started(Role::Host);
+        game.handle(Input::Shoot(c("B7")));
+        let out = game.handle(recv("RESULTADO 1 AFUNDOU DE FIM"));
+        assert_eq!(
+            sent(&out),
+            ["FROTA PA:A1:H EN:B1:H CR:J8:H CR:C4:V DE:I1:V DE:E6:V"]
+        );
+        assert_eq!(game.phase(), Phase::Fim);
+        game
+    }
+
     #[test]
-    fn two_games_play_to_the_end_and_the_answers_check_out() {
-        let mut host = started(Role::Host);
-        let mut guest = started(Role::Guest);
-        // The host walks the board row by row; the guest from the bottom up.
+    fn fim_received_reveals_my_fleet_and_waits() {
+        let game = host_that_won();
+        let view = game.view();
+        assert_eq!(view.outcome, Some(GameOutcome::Won));
+        assert_eq!(view.verification, None);
+    }
+
+    #[test]
+    fn peer_frota_is_verified_then_tchau_and_close() {
+        let mut game = host_that_won();
+        // The peer said "AFUNDOU DE FIM" at B7, but its FROTA puts a DE at
+        // B7-B8 and B8 was never hit: one discrepancy.
+        let out = game.handle(recv(
+            "FROTA PA:J1:H EN:H1:H CR:F1:H CR:D1:H DE:B7:H DE:A9:H",
+        ));
+        let Some(UiEvent::Verified(found)) = ui(&out).into_iter().next() else {
+            panic!("{out:?}")
+        };
+        assert_eq!(
+            found.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["shot 1: AFUNDOU DE FIM at B7 but DE still had squares not hit (expected ACERTOU)"]
+        );
+        assert_eq!(sent(&out), ["TCHAU"]);
+        let tchau = out.iter().position(|o| *o == Output::Send(Message::Tchau));
+        assert!(tchau < out.iter().position(|o| *o == Output::Close));
+        assert_eq!(game.phase(), Phase::Encerrado);
+        assert_eq!(game.view().verification, Some(found));
+        assert!(
+            matches!(ui(&out).last(), Some(UiEvent::Closed { reason }) if reason.contains("won"))
+        );
+    }
+
+    #[test]
+    fn invalid_frota_is_reported_even_when_the_answers_match() {
+        let mut game = started(Role::Guest);
+        script(
+            &mut game,
+            vec![
+                recv("TIRO 1 G7"),
+                Input::Shoot(c("B7")),
+                recv("RESULTADO 1 ACERTOU"),
+                recv("TIRO 2 G8"),
+                Input::Shoot(c("B8")),
+            ],
+        );
+        let out = game.handle(recv("RESULTADO 2 AFUNDOU DE FIM"));
+        assert_eq!(ui(&out).last(), Some(&UiEvent::GameOver(GameOutcome::Won)));
+        // A lone DE at B7-B8 explains both answers, but is not a fleet.
+        let out = game.handle(recv("FROTA DE:B7:H"));
+        let Some(UiEvent::Verified(found)) = ui(&out).into_iter().next() else {
+            panic!("{out:?}")
+        };
+        assert!(
+            matches!(&found[..], [Discrepancy::InvalidFleet(_)]),
+            "{found:?}"
+        );
+        assert_eq!(sent(&out), ["TCHAU"]);
+    }
+
+    #[test]
+    fn frota_before_the_end_gets_erro_turno() {
+        let mut game = started(Role::Host);
+        let out = game.handle(recv("FROTA PA:A1:H"));
+        assert_eq!(sent(&out), ["ERRO turno"]);
+        assert_eq!(game.phase(), Phase::MinhaVez);
+    }
+
+    #[test]
+    fn tchau_in_fim_before_frota_ends_the_game() {
+        let mut game = host_that_won();
+        let out = game.handle(recv("TCHAU"));
+        assert!(sent(&out).is_empty(), "no TCHAU back");
+        assert!(closes(&out));
+        assert!(
+            matches!(ui(&out).last(), Some(UiEvent::Closed { reason }) if reason.contains("without revealing"))
+        );
+        assert_eq!(game.phase(), Phase::Encerrado);
+        assert_eq!(game.view().verification, None);
+    }
+
+    #[test]
+    fn tchau_is_handled_in_every_phase() {
+        let make: Vec<(Phase, Box<dyn Fn() -> Game>)> = vec![
+            (
+                Phase::Conectando,
+                Box::new(|| {
+                    let mut g = Game::new(Role::Host, "ana");
+                    g.handle(Input::Connected);
+                    g
+                }),
+            ),
+            (
+                Phase::Posicionando,
+                Box::new(|| after_handshake(Role::Host)),
+            ),
+            (Phase::MinhaVez, Box::new(|| started(Role::Host))),
+            (
+                Phase::AguardandoResultado,
+                Box::new(|| {
+                    let mut g = started(Role::Host);
+                    g.handle(Input::Shoot(c("B7")));
+                    g
+                }),
+            ),
+            (Phase::VezDoOutro, Box::new(|| started(Role::Guest))),
+            (Phase::Fim, Box::new(host_that_won)),
+        ];
+        for (phase, make) in make {
+            let mut game = make();
+            assert_eq!(game.phase(), phase);
+            let out = game.handle(recv("TCHAU"));
+            assert!(sent(&out).is_empty() && closes(&out), "{phase}: {out:?}");
+            assert_eq!(game.phase(), Phase::Encerrado, "{phase}");
+        }
+    }
+
+    #[test]
+    fn quit_in_fim_says_tchau() {
+        let mut game = host_that_won();
+        let out = game.handle(Input::Quit);
+        assert_eq!(sent(&out), ["TCHAU"]);
+        assert!(closes(&out));
+    }
+
+    /// Two games connected back to back: every `Send` from one is delivered
+    /// to the other, in order, until both have nothing left to say.
+    struct Match {
+        host: Game,
+        guest: Game,
+        /// Every line each side put on the wire: (host's, guest's).
+        wire: (Vec<String>, Vec<String>),
+        closed: (bool, bool),
+        /// Replaces the guest's FROTA on the wire, to play a cheater.
+        forged_guest_frota: Option<String>,
+    }
+
+    impl Match {
+        fn new() -> Self {
+            Match {
+                host: Game::new(Role::Host, "ana"),
+                guest: Game::new(Role::Guest, "beto"),
+                wire: (Vec::new(), Vec::new()),
+                closed: (false, false),
+                forged_guest_frota: None,
+            }
+        }
+
+        /// Gives `input` to one side and pumps messages until quiet.
+        fn act(&mut self, host: bool, input: Input) {
+            let mut queue = vec![(host, input)];
+            while !queue.is_empty() {
+                let (to_host, input) = queue.remove(0);
+                let (game, wire, closed) = if to_host {
+                    (&mut self.host, &mut self.wire.0, &mut self.closed.0)
+                } else {
+                    (&mut self.guest, &mut self.wire.1, &mut self.closed.1)
+                };
+                for o in game.handle(input) {
+                    match o {
+                        // After Close, nothing more reaches the wire.
+                        Output::Send(m) if !*closed => {
+                            let mut line = m.to_string();
+                            if let (false, Message::Frota(_), Some(forged)) =
+                                (to_host, &m, &self.forged_guest_frota)
+                            {
+                                line = forged.clone();
+                            }
+                            queue.push((!to_host, recv(&line)));
+                            wire.push(line);
+                        }
+                        Output::Close => *closed = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn full_game_from_start_to_finish() {
+        let mut m = Match::new();
+        m.act(true, Input::Connected);
+        m.act(false, Input::Connected);
+        m.act(false, Input::PlaceFleet(fleet()));
+        m.act(true, Input::PlaceFleet(fleet()));
+        assert_eq!(m.host.phase(), Phase::MinhaVez);
+
+        // The host sweeps row by row, the guest from J10 backwards.
         let mut host_targets = Coord::all();
         let mut guest_targets = Coord::all().collect::<Vec<_>>().into_iter().rev();
-        let deliver = |to: &mut Game, out: Vec<Output>| -> Vec<Output> {
-            sent(&out)
-                .iter()
-                .flat_map(|line| to.handle(recv(line)))
-                .collect()
-        };
         for _ in 0..200 {
-            let (shooter, other, targets): (&mut Game, &mut Game, &mut dyn Iterator<Item = Coord>) =
-                if host.phase() == Phase::MinhaVez {
-                    (&mut host, &mut guest, &mut host_targets)
-                } else if guest.phase() == Phase::MinhaVez {
-                    (&mut guest, &mut host, &mut guest_targets)
-                } else {
-                    break;
-                };
-            let tiro = shooter.handle(Input::Shoot(targets.next().unwrap()));
-            let resultado = deliver(other, tiro);
-            assert!(
-                deliver(shooter, resultado)
-                    .iter()
-                    .all(|o| !matches!(o, Output::Send(_)))
-            );
+            if m.host.phase() == Phase::MinhaVez {
+                let target = host_targets.next().unwrap();
+                m.act(true, Input::Shoot(target));
+            } else if m.guest.phase() == Phase::MinhaVez {
+                let target = guest_targets.next().unwrap();
+                m.act(false, Input::Shoot(target));
+            } else {
+                break;
+            }
         }
-        assert_eq!((host.phase(), guest.phase()), (Phase::Fim, Phase::Fim));
-        // Each side's record of its shots is consistent with the other's fleet.
-        let guest_fleet = guest.own.as_ref().unwrap().fleet().ships().to_vec();
-        let host_fleet = host.own.as_ref().unwrap().fleet().ships().to_vec();
-        assert_eq!(crate::verify::verify(&guest_fleet, host.target.shots()), []);
-        assert_eq!(crate::verify::verify(&host_fleet, guest.target.shots()), []);
-        assert!(host.target.fim() ^ guest.target.fim(), "exactly one winner");
+
+        // Both revealed, verified, said goodbye and closed.
+        assert_eq!(
+            (m.host.phase(), m.guest.phase()),
+            (Phase::Encerrado, Phase::Encerrado)
+        );
+        assert!(m.closed.0 && m.closed.1);
+        let (host_view, guest_view) = (m.host.view(), m.guest.view());
+        assert_eq!(host_view.verification, Some(vec![]));
+        assert_eq!(guest_view.verification, Some(vec![]));
+        // The host sweeps from A1 and reaches the fleet's last square (F6)
+        // long before the guest, sweeping from J10, reaches A1.
+        assert_eq!(host_view.outcome, Some(GameOutcome::Won));
+        assert_eq!(guest_view.outcome, Some(GameOutcome::Lost));
+
+        // The wire shows the protocol in order on each side.
+        let (host_wire, guest_wire) = &m.wire;
+        assert_eq!(host_wire[..2], ["OLA 1 ana", "PRONTO"]);
+        assert_eq!(guest_wire[..2], ["OLA 1 beto", "PRONTO"]);
+        let tail = |w: &[String]| w[w.len() - 2..].to_vec();
+        assert!(tail(guest_wire)[0].starts_with("FROTA "), "{guest_wire:?}");
+        assert_eq!(tail(guest_wire)[1], "TCHAU");
+        assert_eq!(tail(host_wire)[1], "TCHAU");
+        let fim = guest_wire.iter().position(|l| l.ends_with(" FIM")).unwrap();
+        assert_eq!(
+            guest_wire[fim + 1],
+            tail(guest_wire)[0],
+            "FROTA right after FIM"
+        );
+        // The host's FROTA goes out before it hears the guest's.
+        assert!(host_wire[host_wire.len() - 2].starts_with("FROTA "));
+        // No errors anywhere in an honest game.
+        assert!(
+            host_wire
+                .iter()
+                .chain(guest_wire)
+                .all(|l| !l.starts_with("ERRO"))
+        );
+    }
+
+    #[test]
+    fn full_game_reports_a_cheating_peer() {
+        // The guest reveals a FROTA with its PA moved from A1-A5 to G1-G5.
+        let mut m = Match::new();
+        m.forged_guest_frota = Some("FROTA PA:G1:H EN:B1:H CR:J8:H CR:C4:V DE:I1:V DE:E6:V".into());
+        m.act(true, Input::Connected);
+        m.act(false, Input::Connected);
+        m.act(false, Input::PlaceFleet(fleet()));
+        m.act(true, Input::PlaceFleet(fleet()));
+        // The host misses once, then sinks every ship; the guest sweeps from J10.
+        let mut host_targets = vec![c("G7")];
+        host_targets.extend(fleet().ships().iter().flat_map(|s| s.cells()));
+        let mut host_targets = host_targets.into_iter();
+        let mut guest_targets = Coord::all().collect::<Vec<_>>().into_iter().rev();
+        while m.host.phase() != Phase::Encerrado {
+            if m.host.phase() == Phase::MinhaVez {
+                m.act(true, Input::Shoot(host_targets.next().unwrap()));
+            } else {
+                m.act(false, Input::Shoot(guest_targets.next().unwrap()));
+            }
+        }
+        let found = m.host.view().verification.unwrap();
+        let messages: Vec<_> = found.iter().map(ToString::to_string).collect();
+        // Shots 2-6 hit the real PA at A1-A5; the forged fleet has water there.
+        assert_eq!(messages[0], "shot 2: ACERTOU at A1 but no ship occupies A1");
+        assert_eq!(
+            messages[4],
+            "shot 6: AFUNDOU PA at A5 but no ship occupies A5"
+        );
+        // And FIM came while the forged PA was still afloat.
+        assert!(
+            messages[5].ends_with("but other ships were still afloat"),
+            "{messages:?}"
+        );
+        assert_eq!(messages.len(), 6);
+        assert_eq!(m.host.view().outcome, Some(GameOutcome::Won));
+        assert!(m.closed.0);
     }
 }

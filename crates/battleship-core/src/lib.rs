@@ -13,7 +13,9 @@ pub use board::{
 };
 pub use coord::{BOARD_SIZE, Coord, CoordError};
 pub use fleet::{Fleet, FleetBuilder, FleetError, Orientation, PlacementError, Ship, ShipKind};
-pub use game::{Game, GameView, Input, LogLevel, Output, Phase, ShotRejection, UiEvent};
+pub use game::{
+    Game, GameOutcome, GameView, Input, LogLevel, Output, Phase, ShotRejection, UiEvent,
+};
 pub use protocol::{ErrorReason, Message, ParseError, ShotResult};
 pub use role::Role;
 pub use verify::{Discrepancy, verify};
