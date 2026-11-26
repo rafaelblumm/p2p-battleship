@@ -73,8 +73,12 @@ fn render_boards(frame: &mut Frame, app: &App, own: Rect, target: Rect) {
         board::TARGET_LEGEND,
     );
     let target_lines = match view {
-        Some(v) => board::target_lines(&v.target, v.pending_shot),
-        None => board::target_lines(&TargetBoard::new().view(), None),
+        Some(v) => {
+            // The cursor only matters when a shot can be fired.
+            let cursor = (v.phase == Phase::MinhaVez).then(|| app.cursor());
+            board::target_lines(&v.target, v.pending_shot, cursor)
+        }
+        None => board::target_lines(&TargetBoard::new().view(), None, None),
     };
     render_board(frame, target_block, target_lines, target);
 }
@@ -133,7 +137,7 @@ pub fn status_line(app: &App, now: Instant) -> Paragraph<'static> {
                 (text.to_owned(), normal)
             }
             Some((Phase::MinhaVez, _)) => (
-                " Sua vez: digite uma casa e pressione Enter".to_owned(),
+                " Sua vez: digite uma casa (ex.: B7) ou use as setas e Enter".to_owned(),
                 Style::default().fg(Color::Black).bg(Color::Green),
             ),
             Some((Phase::AguardandoResultado, _)) => {
@@ -404,5 +408,36 @@ mod tests {
         assert_eq!(ships_afloat(6), "6 navios");
         assert_eq!(ships_afloat(1), "1 navio");
         assert_eq!(ships_afloat(0), "nenhum navio");
+    }
+
+    /// Whether the square at (row, col) of the target board is drawn
+    /// highlighted, on an 80x30 screen.
+    fn target_square_reversed(app: &App, row: u16, col: u16) -> bool {
+        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        terminal.draw(|f| render(f, app)).unwrap();
+        // Target pane starts at x=40; border 1, centring pad 2, row label 3.
+        let x = 40 + 1 + 2 + 3 + 3 * col + 2;
+        // Border 1, column numbers 1.
+        let y = 1 + 1 + row;
+        terminal.backend().buffer()[(x, y)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+    }
+
+    #[test]
+    fn the_cursor_shows_on_the_target_board_only_on_my_turn() {
+        let mut app = App::new();
+        app.cursor = (2, 1); // C2
+        app.view = Some(game_in(started()).view());
+        assert!(
+            target_square_reversed(&app, 2, 1),
+            "C2 highlighted on my turn"
+        );
+        assert!(!target_square_reversed(&app, 2, 2));
+
+        let mut inputs = started();
+        inputs.push(Input::Shoot("B7".parse().unwrap()));
+        app.view = Some(game_in(inputs).view());
+        assert!(!target_square_reversed(&app, 2, 1), "hidden while waiting");
     }
 }

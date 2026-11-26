@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use battleship_core::{CloseReason, GameView, UiEvent};
+use battleship_core::{BOARD_SIZE, CloseReason, Coord, GameView, Phase, TargetCell, UiEvent};
 use battleship_net::session::{SessionEvent, UiCommand};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -48,6 +48,9 @@ pub struct App {
     pub quitting: bool,
     /// Leave the main loop.
     pub exit: bool,
+    /// The square selected on the target board (row, column), moved with
+    /// the arrow keys.
+    pub cursor: (usize, usize),
 }
 
 impl App {
@@ -128,6 +131,10 @@ impl App {
                 self.input.pop();
                 None
             }
+            KeyCode::Up => self.move_cursor(-1, 0),
+            KeyCode::Down => self.move_cursor(1, 0),
+            KeyCode::Left => self.move_cursor(0, -1),
+            KeyCode::Right => self.move_cursor(0, 1),
             KeyCode::Enter => {
                 let text = std::mem::take(&mut self.input);
                 self.submit(text.trim())
@@ -136,13 +143,82 @@ impl App {
         }
     }
 
-    /// A line typed on the input line. Placement and shooting commands are
-    /// added with their screens.
-    fn submit(&mut self, text: &str) -> Option<UiCommand> {
-        if !text.is_empty() {
-            self.push(Tone::Warn, format!("Comando desconhecido: {text}"));
-        }
+    /// The square under the target board's cursor.
+    pub fn cursor(&self) -> Coord {
+        Coord::new(self.cursor.0, self.cursor.1).expect("the cursor stays on the board")
+    }
+
+    /// Moves the cursor, stopping at the edges.
+    fn move_cursor(&mut self, rows: isize, cols: isize) -> Option<UiCommand> {
+        let step = |at: usize, by: isize| at.saturating_add_signed(by).min(BOARD_SIZE - 1);
+        self.cursor = (step(self.cursor.0, rows), step(self.cursor.1, cols));
         None
+    }
+
+    /// Enter on the input line: a typed square (`B7`, `b7`, `B 7`), or with
+    /// nothing typed, the square under the cursor.
+    fn submit(&mut self, text: &str) -> Option<UiCommand> {
+        let typed: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_uppercase();
+        let coord = if typed.is_empty() {
+            self.cursor()
+        } else {
+            match typed.parse::<Coord>() {
+                Ok(coord) => {
+                    self.cursor = (coord.row(), coord.col());
+                    coord
+                }
+                Err(e) => {
+                    self.push(
+                        Tone::Warn,
+                        format!(
+                            "Casa inválida '{text}': {}. Exemplo: B7.",
+                            text::coord_error(&e)
+                        ),
+                    );
+                    return None;
+                }
+            }
+        };
+        self.shoot(coord)
+    }
+
+    /// Checks locally that the shot makes sense before sending it.
+    fn shoot(&mut self, coord: Coord) -> Option<UiCommand> {
+        let Some(view) = &self.view else {
+            self.push(Tone::Warn, "O jogo ainda não começou.");
+            return None;
+        };
+        let refusal = match view.phase {
+            Phase::MinhaVez => None,
+            Phase::Conectando | Phase::Posicionando => Some("O jogo ainda não começou.".into()),
+            Phase::AguardandoResultado => Some(match view.pending_shot {
+                Some(pending) => format!("Aguarde o resultado do tiro em {pending}."),
+                None => "Aguarde o resultado do seu tiro.".into(),
+            }),
+            Phase::VezDoOutro => Some("Não é a sua vez: aguarde o tiro do adversário.".into()),
+            Phase::Pausado => Some("O jogo está pausado; aguarde a reconexão.".into()),
+            Phase::Fim | Phase::Encerrado => Some("O jogo acabou.".into()),
+        };
+        if let Some(message) = refusal {
+            self.push(Tone::Warn, message);
+            return None;
+        }
+        let cell = view.target.cell(coord);
+        if cell != TargetCell::Unknown {
+            self.push(
+                Tone::Warn,
+                format!(
+                    "Você já atirou em {coord} ({}). Escolha outra casa.",
+                    text::target_cell(cell)
+                ),
+            );
+            return None;
+        }
+        Some(UiCommand::Shoot(coord))
     }
 }
 
@@ -169,10 +245,9 @@ mod tests {
         assert_eq!(app.input, "B7");
         app.on_key(key(KeyCode::Enter));
         assert_eq!(app.input, "", "cleared on Enter");
-        // Enter on an empty line logs nothing.
-        let before = app.log.len();
-        app.on_key(key(KeyCode::Enter));
-        assert_eq!(app.log.len(), before);
+        // Enter on an empty line means the cursor's square; no game yet.
+        assert_eq!(app.on_key(key(KeyCode::Enter)), None);
+        assert_eq!(app.log.last().unwrap().text, "O jogo ainda não começou.");
     }
 
     #[test]
@@ -245,5 +320,191 @@ mod tests {
             chrono::NaiveTime::parse_from_str(time, "%H:%M:%S").is_ok(),
             "{time}"
         );
+    }
+
+    // ── Shooting ───────────────────────────────────────────────────────────
+
+    use battleship_core::protocol::parse;
+    use battleship_core::{Fleet, Input, Orientation, Ship, ShipKind};
+
+    fn fleet() -> Fleet {
+        use Orientation::{Horizontal as H, Vertical as V};
+        use ShipKind::*;
+        let ship = |k, s: &str, o| Ship::new(k, s.parse().unwrap(), o).unwrap();
+        Fleet::new([
+            ship(PA, "A1", H),
+            ship(EN, "B1", H),
+            ship(CR, "J8", H),
+            ship(CR, "C4", V),
+            ship(DE, "I1", V),
+            ship(DE, "E6", V),
+        ])
+        .unwrap()
+    }
+
+    /// An app showing a host game after these extra inputs (it starts in
+    /// MinhaVez).
+    fn app_after(extra: &[Input]) -> App {
+        let mut game = Game::new(Role::Host, "ana");
+        let mut inputs = vec![
+            Input::Connected,
+            Input::Received(parse("OLA 1 beto").unwrap()),
+            Input::PlaceFleet(fleet()),
+            Input::Received(parse("PRONTO").unwrap()),
+        ];
+        inputs.extend(extra.iter().cloned());
+        for input in inputs {
+            game.handle(input);
+        }
+        let mut app = App::new();
+        app.view = Some(game.view());
+        app
+    }
+
+    fn c(s: &str) -> Coord {
+        s.parse().unwrap()
+    }
+
+    fn enter(app: &mut App, text: &str) -> Option<UiCommand> {
+        type_text(app, text);
+        app.on_key(key(KeyCode::Enter))
+    }
+
+    fn last_message(app: &App) -> &str {
+        &app.log.last().expect("a message").text
+    }
+
+    #[test]
+    fn typed_square_is_shot_in_any_case_and_spacing() {
+        for typed in ["B7", "b7", " b 7 ", "j10"] {
+            let mut app = app_after(&[]);
+            let before = app.log.len();
+            let want = c(&typed.replace(' ', "").to_uppercase());
+            assert_eq!(
+                enter(&mut app, typed),
+                Some(UiCommand::Shoot(want)),
+                "{typed:?}"
+            );
+            assert_eq!(app.log.len(), before, "no local message on success");
+            assert_eq!(app.cursor(), want, "the cursor follows the typed square");
+        }
+    }
+
+    #[test]
+    fn invalid_squares_are_rejected_locally() {
+        let cases = [
+            (
+                "K1",
+                "Casa inválida 'K1': a linha 'K' não é uma letra de A a J. Exemplo: B7.",
+            ),
+            (
+                "B11",
+                "Casa inválida 'B11': a coluna 11 não está entre 1 e 10. Exemplo: B7.",
+            ),
+            (
+                "B",
+                "Casa inválida 'B': falta o número da coluna. Exemplo: B7.",
+            ),
+            (
+                "7B",
+                "Casa inválida '7B': a linha '7' não é uma letra de A a J. Exemplo: B7.",
+            ),
+            (
+                "BX",
+                "Casa inválida 'BX': a coluna 'X' não é um número. Exemplo: B7.",
+            ),
+        ];
+        for (typed, message) in cases {
+            let mut app = app_after(&[]);
+            assert_eq!(enter(&mut app, typed), None, "{typed}");
+            assert_eq!(last_message(&app), message);
+            assert_eq!(app.log.last().unwrap().tone, Tone::Warn);
+        }
+    }
+
+    #[test]
+    fn arrows_move_the_cursor_and_enter_shoots_there() {
+        let mut app = app_after(&[]);
+        assert_eq!(app.cursor(), c("A1"));
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Right] {
+            assert_eq!(app.on_key(key(code)), None);
+        }
+        assert_eq!(app.cursor(), c("C2"));
+        assert_eq!(
+            app.on_key(key(KeyCode::Enter)),
+            Some(UiCommand::Shoot(c("C2")))
+        );
+    }
+
+    #[test]
+    fn the_cursor_stops_at_the_edges() {
+        let mut app = App::new();
+        app.on_key(key(KeyCode::Up));
+        app.on_key(key(KeyCode::Left));
+        assert_eq!(app.cursor(), c("A1"));
+        for _ in 0..15 {
+            app.on_key(key(KeyCode::Down));
+            app.on_key(key(KeyCode::Right));
+        }
+        assert_eq!(app.cursor(), c("J10"));
+    }
+
+    #[test]
+    fn shooting_out_of_turn_is_rejected_locally() {
+        // Waiting for my result.
+        let mut app = app_after(&[Input::Shoot(c("B7"))]);
+        assert_eq!(enter(&mut app, "C3"), None);
+        assert_eq!(last_message(&app), "Aguarde o resultado do tiro em B7.");
+        // The opponent's turn.
+        let mut app = app_after(&[
+            Input::Shoot(c("B7")),
+            Input::Received(parse("RESULTADO 1 AGUA").unwrap()),
+        ]);
+        assert_eq!(enter(&mut app, "C3"), None);
+        assert_eq!(
+            last_message(&app),
+            "Não é a sua vez: aguarde o tiro do adversário."
+        );
+        // Paused.
+        let mut app = app_after(&[Input::ConnectionLost]);
+        assert_eq!(enter(&mut app, "C3"), None);
+        assert_eq!(
+            last_message(&app),
+            "O jogo está pausado; aguarde a reconexão."
+        );
+        // Before the game.
+        let mut app = App::new();
+        app.view = Some(Game::new(Role::Host, "ana").view());
+        assert_eq!(enter(&mut app, "C3"), None);
+        assert_eq!(last_message(&app), "O jogo ainda não começou.");
+    }
+
+    #[test]
+    fn a_square_already_shot_is_rejected_locally() {
+        let mut app = app_after(&[
+            Input::Shoot(c("B7")),
+            Input::Received(parse("RESULTADO 1 AFUNDOU DE").unwrap()),
+            Input::Received(parse("TIRO 1 G7").unwrap()),
+        ]);
+        assert_eq!(enter(&mut app, "b7"), None);
+        assert_eq!(
+            last_message(&app),
+            "Você já atirou em B7 (afundou o destróier). Escolha outra casa."
+        );
+        // Another square is fine.
+        assert_eq!(enter(&mut app, "B8"), Some(UiCommand::Shoot(c("B8"))));
+    }
+
+    #[test]
+    fn the_result_shows_as_soon_as_it_arrives() {
+        let mut app = app_after(&[Input::Shoot(c("B7"))]);
+        let result = battleship_core::ShotResult::Acertou;
+        app.on_session_event(SessionEvent::Game(UiEvent::ShotAnswered {
+            coord: c("B7"),
+            result,
+        }));
+        let line = app.log.last().unwrap();
+        assert_eq!(line.text, "Seu tiro em B7: acertou!");
+        assert_eq!(line.tone, Tone::Good);
     }
 }

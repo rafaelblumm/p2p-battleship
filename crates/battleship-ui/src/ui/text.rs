@@ -5,8 +5,8 @@
 
 use battleship_core::verify::Discrepancy;
 use battleship_core::{
-    CloseReason, FleetError, GameOutcome, PlacementError, ShipKind, ShotRejection, ShotResult,
-    UiEvent,
+    CloseReason, CoordError, FleetError, GameOutcome, PlacementError, ShipKind, ShotRejection,
+    ShotResult, TargetCell, UiEvent,
 };
 
 use super::app::Tone;
@@ -120,6 +120,27 @@ pub fn shot_result(result: ShotResult) -> String {
         ShotResult::Afundou { ship, fim: true } => {
             format!("afundou o {}, o último navio!", ship.name())
         }
+    }
+}
+
+/// Why a typed square is not a square.
+pub fn coord_error(e: &CoordError) -> String {
+    match e {
+        CoordError::Empty => "digite uma casa".into(),
+        CoordError::BadRow(c) => format!("a linha '{c}' não é uma letra de A a J"),
+        CoordError::BadColumn(s) if s.is_empty() => "falta o número da coluna".into(),
+        CoordError::BadColumn(s) => format!("a coluna '{s}' não é um número"),
+        CoordError::ColumnOutOfRange(s) => format!("a coluna {s} não está entre 1 e 10"),
+    }
+}
+
+/// What a square of the target board already holds.
+pub fn target_cell(cell: TargetCell) -> String {
+    match cell {
+        TargetCell::Unknown => "ainda não atirado".into(),
+        TargetCell::Miss => "água".into(),
+        TargetCell::Hit => "acertou".into(),
+        TargetCell::Sunk(kind) => format!("afundou o {}", kind.name()),
     }
 }
 

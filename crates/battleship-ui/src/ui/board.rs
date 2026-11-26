@@ -66,24 +66,35 @@ pub fn own_lines(view: Option<&OwnBoardView>) -> Vec<Line<'static>> {
 
 /// The opponent's board as far as I know it: my shots and their answers.
 /// The square of a sinking shot shows the ship's code; `pending` marks a
-/// shot still waiting for its `RESULTADO`.
-pub fn target_lines(view: &TargetBoardView, pending: Option<Coord>) -> Vec<Line<'static>> {
+/// shot still waiting for its `RESULTADO`; `cursor` is highlighted.
+pub fn target_lines(
+    view: &TargetBoardView,
+    pending: Option<Coord>,
+    cursor: Option<Coord>,
+) -> Vec<Line<'static>> {
     grid(|coord| {
-        if pending == Some(coord) {
-            return (
-                PENDING.into(),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::SLOW_BLINK),
-            );
-        }
-        match view.cell(coord) {
-            TargetCell::Unknown => (WATER.into(), water()),
-            TargetCell::Miss => (MISS.into(), miss()),
-            TargetCell::Hit => (HIT.into(), hit()),
-            TargetCell::Sunk(kind) => (kind.code().into(), sunk()),
+        let (text, style) = target_square(view, pending, coord);
+        if cursor == Some(coord) {
+            (text, style.add_modifier(Modifier::REVERSED))
+        } else {
+            (text, style)
         }
     })
+}
+
+fn target_square(view: &TargetBoardView, pending: Option<Coord>, coord: Coord) -> (String, Style) {
+    if pending == Some(coord) {
+        let style = Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::SLOW_BLINK);
+        return (PENDING.into(), style);
+    }
+    match view.cell(coord) {
+        TargetCell::Unknown => (WATER.into(), water()),
+        TargetCell::Miss => (MISS.into(), miss()),
+        TargetCell::Hit => (HIT.into(), hit()),
+        TargetCell::Sunk(kind) => (kind.code().into(), sunk()),
+    }
 }
 
 /// The labelled grid; `square` gives each square's text (1 or 2 columns)
@@ -201,7 +212,7 @@ mod tests {
             fim: false,
         };
         target.record(3, c("C4"), sank).unwrap();
-        let lines = target_lines(&target.view(), Some(c("J10")));
+        let lines = target_lines(&target.view(), Some(c("J10")), None);
         assert_eq!(at(&lines, c("B7")), MISS);
         assert_eq!(at(&lines, c("C3")), HIT);
         assert_eq!(at(&lines, c("C4")), "CR");
@@ -216,5 +227,16 @@ mod tests {
         for legend in [OWN_LEGEND, TARGET_LEGEND] {
             assert!(legend.chars().count() <= 38, "{legend}");
         }
+    }
+
+    #[test]
+    fn cursor_square_is_highlighted() {
+        let target = TargetBoard::new();
+        let lines = target_lines(&target.view(), None, Some(c("C5")));
+        // Row C, square 5 (after the row label span).
+        let span = &lines[1 + 2].spans[1 + 4];
+        assert!(span.style.add_modifier.contains(Modifier::REVERSED));
+        let other = &lines[1 + 2].spans[1 + 3];
+        assert!(!other.style.add_modifier.contains(Modifier::REVERSED));
     }
 }
