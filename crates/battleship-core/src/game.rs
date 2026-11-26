@@ -31,11 +31,24 @@
 //! resends, the game gives up on the connection ([`Output::ConnectionLost`])
 //! but keeps the pending `TIRO`, to resend it once the connection is back.
 //!
+//! Pause and resume: a lost connection during the game moves any in-game
+//! state to `Pausado`, remembering it. On `Reconnected` the host sends
+//! `RETOMAR <my_seq> <peer_seq>`; the guest answers with its own. Then each
+//! side resends only what the other is missing and returns to the saved state:
+//!
+//! * My pending `TIRO` is resent. If the peer's last received seq is below
+//!   it, the `TIRO` itself was lost; otherwise its `RESULTADO` was, and the
+//!   repeated seq makes the peer resend its cached answer. Either way exactly
+//!   one message fixes it, and with nothing pending nothing is sent.
+//! * Paused in `Fim`, my `FROTA` is resent (the peer may not have it). A
+//!   `FROTA` that arrives while I still wait for the final `RESULTADO` is
+//!   kept and checked once the game reaches `Fim`.
+//!
 //! Handled in every state: a malformed line gets `ERRO invalida`; a message
 //! the current state does not allow gets `ERRO turno`; an `ERRO` received is
 //! logged and shown but changes nothing; `TCHAU` received or `Quit` ends the
 //! game. Before the game starts there is nothing to resume, so a lost
-//! connection ends it too.
+//! connection ends it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -124,6 +137,10 @@ pub enum UiEvent {
     ShotReceived { coord: Coord, result: ShotResult },
     /// A `Shoot` was refused locally; nothing was sent.
     ShotRejected { coord: Coord, reason: ShotRejection },
+    /// The connection dropped; the game waits for it to come back.
+    Paused,
+    /// The connection is back and the game goes on where it stopped.
+    Resumed,
     /// No answer to my shot yet: the same `TIRO` was sent again. `attempt`
     /// counts the resends of this shot, from 1 to [`MAX_RESENDS`].
     Resending {
@@ -159,6 +176,8 @@ pub enum ShotRejection {
     NotYourTurn,
     /// I already shot at that square.
     AlreadyShot,
+    /// The game is paused until the connection is back.
+    Paused,
 }
 
 impl fmt::Display for ShotRejection {
@@ -166,6 +185,7 @@ impl fmt::Display for ShotRejection {
         f.write_str(match self {
             ShotRejection::NotYourTurn => "not your turn",
             ShotRejection::AlreadyShot => "you already shot there",
+            ShotRejection::Paused => "the game is paused",
         })
     }
 }
@@ -218,6 +238,8 @@ pub struct GameView {
     pub outcome: Option<GameOutcome>,
     /// The check of the peer's `FROTA`, once it arrived.
     pub verification: Option<Vec<Discrepancy>>,
+    /// While `Pausado`: the phase the game resumes in.
+    pub paused_from: Option<Phase>,
 }
 
 /// One player's side of the game.
@@ -244,6 +266,12 @@ pub struct Game {
     answered: BTreeMap<u32, (Coord, ShotResult)>,
     outcome: Option<GameOutcome>,
     verification: Option<Vec<Discrepancy>>,
+    /// While `Pausado`: the phase to return to.
+    paused_from: Option<Phase>,
+    /// My `RETOMAR` for the current reconnection has been sent.
+    retomar_sent: bool,
+    /// The peer's `FROTA`, received before I reached `Fim`.
+    early_frota: Option<Vec<Ship>>,
 }
 
 impl Game {
@@ -265,6 +293,9 @@ impl Game {
             answered: BTreeMap::new(),
             outcome: None,
             verification: None,
+            paused_from: None,
+            retomar_sent: false,
+            early_frota: None,
         }
     }
 
@@ -285,6 +316,7 @@ impl Game {
             pending_shot: self.pending.map(|(_, coord)| coord),
             outcome: self.outcome,
             verification: self.verification.clone(),
+            paused_from: self.paused_from,
         }
     }
 
@@ -319,6 +351,8 @@ impl Game {
                 ));
                 self.close(false, "connection lost before the game started", &mut out);
             }
+            Input::ConnectionLost if self.in_game() => self.pause(&mut out),
+            Input::Reconnected if self.phase == Phase::Pausado => self.on_reconnected(&mut out),
             other => out.push(log(
                 LogLevel::Debug,
                 format!("{other:?} not handled in {}", self.phase),
@@ -365,6 +399,21 @@ impl Game {
                 self.close(false, reason, out);
             }
             (Phase::Fim, Message::Frota(ships)) => self.on_frota(ships, out),
+            // The peer reached Fim first: its RESULTADO FIM is on the way.
+            (Phase::AguardandoResultado, Message::Frota(ships)) if self.early_frota.is_none() => {
+                out.push(log(
+                    LogLevel::Warn,
+                    "FROTA before the final RESULTADO, keeping it for later".into(),
+                ));
+                self.early_frota = Some(ships);
+            }
+            (
+                Phase::Pausado,
+                Message::Retomar {
+                    last_sent,
+                    last_received,
+                },
+            ) => self.on_retomar(last_sent, last_received, out),
             (_, Message::Erro(reason)) => {
                 out.push(log(
                     LogLevel::Warn,
@@ -462,7 +511,9 @@ impl Game {
     }
 
     fn on_shoot(&mut self, coord: Coord, out: &mut Vec<Output>) {
-        let rejection = if self.phase != Phase::MinhaVez {
+        let rejection = if self.phase == Phase::Pausado {
+            Some(ShotRejection::Paused)
+        } else if self.phase != Phase::MinhaVez {
             Some(ShotRejection::NotYourTurn)
         } else if self.target.is_shot(coord) {
             Some(ShotRejection::AlreadyShot)
@@ -609,6 +660,100 @@ impl Game {
             .ships()
             .to_vec();
         out.push(Output::Send(Message::Frota(ships)));
+        if let Some(ships) = self.early_frota.take() {
+            self.on_frota(ships, out);
+        }
+    }
+
+    fn pause(&mut self, out: &mut Vec<Output>) {
+        let prev = self.phase;
+        out.push(log(
+            LogLevel::Warn,
+            format!(
+                "connection lost in {prev} (my_seq {}, peer_seq {}), pausing",
+                self.my_seq, self.peer_seq
+            ),
+        ));
+        if let Some((seq, _)) = self.pending {
+            // No connection to resend on; re-armed after RETOMAR.
+            out.push(Output::CancelTimer(seq));
+        }
+        self.resends = 0;
+        self.paused_from = Some(prev);
+        self.retomar_sent = false;
+        self.phase = Phase::Pausado;
+        out.push(Output::Ui(UiEvent::Paused));
+    }
+
+    fn on_reconnected(&mut self, out: &mut Vec<Output>) {
+        if self.role == Role::Host {
+            out.push(log(LogLevel::Info, "reconnected, sending RETOMAR".into()));
+            self.send_retomar(out);
+        } else {
+            out.push(log(
+                LogLevel::Info,
+                "reconnected, waiting for the host's RETOMAR".into(),
+            ));
+        }
+    }
+
+    fn send_retomar(&mut self, out: &mut Vec<Output>) {
+        if self.retomar_sent {
+            return;
+        }
+        self.retomar_sent = true;
+        out.push(Output::Send(Message::Retomar {
+            last_sent: self.my_seq,
+            last_received: self.peer_seq,
+        }));
+    }
+
+    /// The peer's `RETOMAR`: answer it if I have not sent mine (guest),
+    /// resend what the peer is missing and resume.
+    fn on_retomar(&mut self, peer_sent: u32, peer_received: u32, out: &mut Vec<Output>) {
+        out.push(log(
+            LogLevel::Info,
+            format!(
+                "peer RETOMAR {peer_sent} {peer_received}; mine: my_seq {}, peer_seq {}",
+                self.my_seq, self.peer_seq
+            ),
+        ));
+        self.send_retomar(out);
+        if peer_received > self.my_seq || peer_sent < self.peer_seq {
+            out.push(log(
+                LogLevel::Warn,
+                "RETOMAR numbers do not match my state; resuming anyway".into(),
+            ));
+        }
+        if peer_sent > self.peer_seq {
+            out.push(log(
+                LogLevel::Info,
+                format!("peer's TIRO {peer_sent} never arrived; the peer resends it"),
+            ));
+        }
+        let prev = self.paused_from.take().expect("Pausado has a saved phase");
+        self.phase = prev;
+        out.push(log(LogLevel::Info, format!("resuming in {prev}")));
+        out.push(Output::Ui(UiEvent::Resumed));
+
+        if let Some((seq, coord)) = self.pending {
+            let lost = if peer_received < seq {
+                "the TIRO"
+            } else {
+                "its RESULTADO"
+            };
+            out.push(log(
+                LogLevel::Info,
+                format!("TIRO {seq} {coord}: {lost} was lost, resending the TIRO"),
+            ));
+            out.push(Output::Send(Message::Tiro { seq, coord }));
+            out.push(Output::ArmTimer(seq));
+        }
+        if prev == Phase::Fim {
+            let ships = self.own.as_ref().expect("in game").fleet().ships().to_vec();
+            out.push(log(LogLevel::Info, "resending FROTA".into()));
+            out.push(Output::Send(Message::Frota(ships)));
+        }
     }
 
     /// The peer revealed its fleet: check it, report, say goodbye.
@@ -1751,5 +1896,289 @@ mod tests {
         let out = game.handle(Input::Quit);
         assert_eq!(timers(&out), [Output::CancelTimer(1)]);
         assert!(closes(&out));
+    }
+
+    // ── Pause and RETOMAR ──────────────────────────────────────────────────
+
+    /// Feeds `input` to `game` and returns the lines it sent.
+    fn lines(game: &mut Game, input: Input) -> Vec<String> {
+        sent(&game.handle(input))
+    }
+
+    /// Delivers `lines` to `game` and returns everything it sent back.
+    fn deliver(game: &mut Game, lines: Vec<String>) -> Vec<String> {
+        lines
+            .iter()
+            .flat_map(|l| sent(&game.handle(recv(l))))
+            .collect()
+    }
+
+    /// Both sides lose the connection, then it comes back: returns the
+    /// host's RETOMAR (already checked) for the test to deliver.
+    fn drop_and_reconnect(host: &mut Game, guest: &mut Game) -> Vec<String> {
+        for game in [&mut *host, &mut *guest] {
+            let out = game.handle(Input::ConnectionLost);
+            assert!(ui(&out).contains(&UiEvent::Paused));
+            assert_eq!(game.phase(), Phase::Pausado);
+        }
+        assert!(
+            lines(guest, Input::Reconnected).is_empty(),
+            "the guest waits"
+        );
+        let retomar = lines(host, Input::Reconnected);
+        assert_eq!(retomar.len(), 1);
+        assert!(retomar[0].starts_with("RETOMAR "));
+        retomar
+    }
+
+    #[test]
+    fn connection_lost_pauses_and_remembers_the_phase() {
+        let mut game = started(Role::Host);
+        game.handle(Input::Shoot(c("B7")));
+        let out = game.handle(Input::ConnectionLost);
+        assert_eq!(
+            timers(&out),
+            [Output::CancelTimer(1)],
+            "no resends while offline"
+        );
+        assert_eq!(ui(&out), [UiEvent::Paused]);
+        assert!(!closes(&out));
+        let view = game.view();
+        assert_eq!(view.phase, Phase::Pausado);
+        assert_eq!(view.paused_from, Some(Phase::AguardandoResultado));
+        assert_eq!(view.pending_shot, Some(c("B7")));
+    }
+
+    #[test]
+    fn drop_before_the_tiro_arrived() {
+        let (mut host, mut guest) = (started(Role::Host), started(Role::Guest));
+        // The host's TIRO is lost with the connection.
+        assert_eq!(lines(&mut host, Input::Shoot(c("B7"))), ["TIRO 1 B7"]);
+
+        let retomar = drop_and_reconnect(&mut host, &mut guest);
+        assert_eq!(retomar, ["RETOMAR 1 0"]);
+        // The guest has nothing to resend: it answers and resumes.
+        let answer = deliver(&mut guest, retomar);
+        assert_eq!(answer, ["RETOMAR 0 0"]);
+        assert_eq!(guest.phase(), Phase::VezDoOutro);
+        // The guest never received seq 1: the host resends the TIRO.
+        let out = host.handle(recv(&answer[0]));
+        assert_eq!(sent(&out), ["TIRO 1 B7"]);
+        assert_eq!(timers(&out), [Output::ArmTimer(1)]);
+        assert!(
+            logs(&out, LogLevel::Info)
+                .iter()
+                .any(|l| l.contains("the TIRO was lost"))
+        );
+        assert_eq!(host.phase(), Phase::AguardandoResultado);
+        assert!(ui(&out).contains(&UiEvent::Resumed));
+
+        // The game goes on normally.
+        let resultado = deliver(&mut guest, sent(&out));
+        assert_eq!(resultado, ["RESULTADO 1 AGUA"]);
+        deliver(&mut host, resultado);
+        assert_eq!(
+            (host.phase(), guest.phase()),
+            (Phase::VezDoOutro, Phase::MinhaVez)
+        );
+    }
+
+    #[test]
+    fn drop_before_the_resultado_arrived() {
+        let (mut host, mut guest) = (started(Role::Host), started(Role::Guest));
+        let tiro = lines(&mut host, Input::Shoot(c("C4")));
+        // The guest applies the shot, but its RESULTADO is lost.
+        assert_eq!(deliver(&mut guest, tiro), ["RESULTADO 1 ACERTOU"]);
+
+        let retomar = drop_and_reconnect(&mut host, &mut guest);
+        assert_eq!(retomar, ["RETOMAR 1 0"]);
+        let answer = deliver(&mut guest, retomar);
+        assert_eq!(
+            answer,
+            ["RETOMAR 0 1"],
+            "only its RETOMAR, no speculative resend"
+        );
+        assert_eq!(guest.phase(), Phase::MinhaVez);
+        // The guest got seq 1, so the RESULTADO was lost: the repeated TIRO
+        // makes the guest resend its cached answer.
+        let out = host.handle(recv(&answer[0]));
+        assert_eq!(sent(&out), ["TIRO 1 C4"]);
+        assert!(
+            logs(&out, LogLevel::Info)
+                .iter()
+                .any(|l| l.contains("its RESULTADO was lost"))
+        );
+        let resultado = deliver(&mut guest, sent(&out));
+        assert_eq!(resultado, ["RESULTADO 1 ACERTOU"]);
+        assert_eq!(guest.own.as_ref().unwrap().shots().len(), 1, "applied once");
+        assert_eq!(guest.phase(), Phase::MinhaVez);
+        deliver(&mut host, resultado);
+        assert_eq!(host.phase(), Phase::VezDoOutro);
+        assert_eq!(host.target.shots().len(), 1);
+    }
+
+    #[test]
+    fn drop_with_nothing_pending() {
+        let (mut host, mut guest) = (started(Role::Host), started(Role::Guest));
+        let tiro = lines(&mut host, Input::Shoot(c("B7")));
+        let resultado = deliver(&mut guest, tiro);
+        deliver(&mut host, resultado);
+        assert_eq!(
+            (host.phase(), guest.phase()),
+            (Phase::VezDoOutro, Phase::MinhaVez)
+        );
+
+        let retomar = drop_and_reconnect(&mut host, &mut guest);
+        assert_eq!(retomar, ["RETOMAR 1 0"]);
+        let answer = deliver(&mut guest, retomar);
+        assert_eq!(answer, ["RETOMAR 0 1"]);
+        let out = host.handle(recv(&answer[0]));
+        assert!(sent(&out).is_empty(), "nothing to resend: {out:?}");
+        assert!(timers(&out).is_empty());
+        assert_eq!(
+            (host.phase(), guest.phase()),
+            (Phase::VezDoOutro, Phase::MinhaVez)
+        );
+        // The guest shoots as if nothing happened.
+        let tiro = lines(&mut guest, Input::Shoot(c("G7")));
+        assert_eq!(tiro, ["TIRO 1 G7"]);
+        assert_eq!(deliver(&mut host, tiro), ["RESULTADO 1 AGUA"]);
+    }
+
+    #[test]
+    fn guest_with_a_pending_tiro_resends_after_its_retomar() {
+        let (mut host, mut guest) = (started(Role::Host), started(Role::Guest));
+        let tiro = lines(&mut host, Input::Shoot(c("B7")));
+        let resultado = deliver(&mut guest, tiro);
+        deliver(&mut host, resultado);
+        // The guest's TIRO is lost.
+        assert_eq!(lines(&mut guest, Input::Shoot(c("G7"))), ["TIRO 1 G7"]);
+
+        let retomar = drop_and_reconnect(&mut host, &mut guest);
+        assert_eq!(retomar, ["RETOMAR 1 0"]);
+        let answer = deliver(&mut guest, retomar);
+        assert_eq!(answer, ["RETOMAR 1 1", "TIRO 1 G7"], "RETOMAR first");
+        assert_eq!(guest.phase(), Phase::AguardandoResultado);
+        let replies = deliver(&mut host, answer);
+        assert_eq!(replies, ["RESULTADO 1 AGUA"]);
+        deliver(&mut guest, replies);
+        assert_eq!(
+            (host.phase(), guest.phase()),
+            (Phase::MinhaVez, Phase::VezDoOutro)
+        );
+    }
+
+    #[test]
+    fn drop_at_the_end_still_finishes_the_game() {
+        // The guest's fleet is one shot from sinking; the host shoots only at
+        // ships, the guest only at the host's empty rows G and H.
+        let (mut host, mut guest) = (started(Role::Host), started(Role::Guest));
+        let ship_squares: Vec<Coord> = fleet().ships().iter().flat_map(|s| s.cells()).collect();
+        let water = Coord::all().filter(|c| c.row() == 6 || c.row() == 7);
+        let (last, rest) = ship_squares.split_last().unwrap();
+        for (&target, miss) in rest.iter().zip(water) {
+            let resultado = deliver(&mut guest, lines(&mut host, Input::Shoot(target)));
+            deliver(&mut host, resultado);
+            let resultado = deliver(&mut host, lines(&mut guest, Input::Shoot(miss)));
+            deliver(&mut guest, resultado);
+        }
+        // The final RESULTADO ... FIM and the guest's FROTA are lost.
+        let tiro = lines(&mut host, Input::Shoot(*last));
+        let lost = deliver(&mut guest, tiro);
+        assert_eq!(lost.len(), 2, "{lost:?}");
+        assert!(lost[0].ends_with(" FIM") && lost[1].starts_with("FROTA "));
+        assert_eq!(
+            (host.phase(), guest.phase()),
+            (Phase::AguardandoResultado, Phase::Fim)
+        );
+
+        let retomar = drop_and_reconnect(&mut host, &mut guest);
+        assert_eq!(retomar, ["RETOMAR 19 18"]);
+        // Paused in Fim, the guest resends its FROTA after its RETOMAR.
+        let answer = deliver(&mut guest, retomar);
+        assert_eq!(answer[0], "RETOMAR 18 19");
+        assert!(answer[1].starts_with("FROTA "));
+        assert_eq!(answer.len(), 2);
+        // The host keeps the early FROTA and asks for the final RESULTADO.
+        let to_guest = deliver(&mut host, answer);
+        assert_eq!(to_guest, ["TIRO 19 F6"]);
+        assert_eq!(host.phase(), Phase::AguardandoResultado);
+        let to_host = deliver(&mut guest, to_guest);
+        assert_eq!(to_host, ["RESULTADO 19 AFUNDOU DE FIM"]);
+        // FIM: the host reveals, checks the kept FROTA and says goodbye.
+        let to_guest = deliver(&mut host, to_host);
+        assert!(to_guest[0].starts_with("FROTA "));
+        assert_eq!(to_guest[1], "TCHAU");
+        assert_eq!(host.view().verification, Some(vec![]));
+        assert_eq!(host.view().outcome, Some(GameOutcome::Won));
+        deliver(&mut guest, to_guest);
+        assert_eq!(guest.view().verification, Some(vec![]));
+        assert_eq!(
+            (host.phase(), guest.phase()),
+            (Phase::Encerrado, Phase::Encerrado)
+        );
+    }
+
+    #[test]
+    fn while_paused() {
+        let mut game = started(Role::Host);
+        game.handle(Input::Shoot(c("B7")));
+        game.handle(Input::ConnectionLost);
+        // A second loss changes nothing.
+        game.handle(Input::ConnectionLost);
+        assert_eq!(game.view().paused_from, Some(Phase::AguardandoResultado));
+        // No shooting, no resends.
+        let out = game.handle(Input::Shoot(c("B8")));
+        assert_eq!(
+            ui(&out),
+            [UiEvent::ShotRejected {
+                coord: c("B8"),
+                reason: ShotRejection::Paused
+            }]
+        );
+        assert!(sent(&game.handle(Input::ResultTimeout(1))).is_empty());
+        // Only RETOMAR is accepted.
+        assert_eq!(lines(&mut game, recv("TIRO 1 C4")), ["ERRO turno"]);
+        assert_eq!(game.phase(), Phase::Pausado);
+        // Quitting while paused still ends the game.
+        assert!(closes(&game.handle(Input::Quit)));
+    }
+
+    #[test]
+    fn retomar_and_reconnected_outside_a_pause() {
+        let mut game = started(Role::Host);
+        assert_eq!(lines(&mut game, recv("RETOMAR 0 0")), ["ERRO turno"]);
+        assert!(lines(&mut game, Input::Reconnected).is_empty());
+        assert_eq!(game.phase(), Phase::MinhaVez);
+    }
+
+    #[test]
+    fn host_sends_retomar_only_once_per_reconnection() {
+        let mut game = started(Role::Host);
+        game.handle(Input::ConnectionLost);
+        assert_eq!(lines(&mut game, Input::Reconnected), ["RETOMAR 0 0"]);
+        assert!(lines(&mut game, Input::Reconnected).is_empty());
+        assert!(
+            lines(&mut game, recv("RETOMAR 0 0")).is_empty(),
+            "no second RETOMAR"
+        );
+        assert_eq!(game.phase(), Phase::MinhaVez);
+        // A later drop gets a fresh RETOMAR.
+        game.handle(Input::ConnectionLost);
+        assert_eq!(lines(&mut game, Input::Reconnected), ["RETOMAR 0 0"]);
+    }
+
+    #[test]
+    fn early_frota_only_while_waiting_for_the_final_resultado() {
+        let mut game = started(Role::Host);
+        game.handle(Input::Shoot(c("B7")));
+        let out = game.handle(recv("FROTA DE:B7:V"));
+        assert!(sent(&out).is_empty(), "kept, not ERRO");
+        let out = game.handle(recv("RESULTADO 1 AFUNDOU DE FIM"));
+        // Fim: my FROTA goes out, the kept one is checked, then TCHAU.
+        let lines = sent(&out);
+        assert!(lines[0].starts_with("FROTA "));
+        assert_eq!(lines[1], "TCHAU");
+        assert!(matches!(game.view().verification.as_deref(), Some([_, ..])));
     }
 }
