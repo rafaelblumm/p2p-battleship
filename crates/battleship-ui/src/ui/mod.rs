@@ -9,6 +9,7 @@
 //! to the log file.
 
 mod app;
+mod board;
 mod draw;
 mod terminal;
 mod text;

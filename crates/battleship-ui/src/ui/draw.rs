@@ -15,7 +15,8 @@
 
 use std::time::Instant;
 
-use battleship_core::{Phase, Role};
+use battleship_core::fleet::FLEET_COMPOSITION;
+use battleship_core::{Phase, Role, TargetBoard};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -23,10 +24,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::app::{App, Tone};
+use super::board;
 use super::text;
 
-/// Height of a board pane: 10 rows, a header row and the borders.
-pub const BOARD_HEIGHT: u16 = 13;
+/// Height of a board pane: the board plus the borders.
+pub const BOARD_HEIGHT: u16 = board::BOARD_ROWS + 2;
 
 pub fn render(frame: &mut Frame, app: &App) {
     let [boards, status, log, input] = Layout::vertical([
@@ -46,17 +48,66 @@ pub fn render(frame: &mut Frame, app: &App) {
 }
 
 fn render_boards(frame: &mut Frame, app: &App, own: Rect, target: Rect) {
-    let me = app.view.as_ref().map_or("você", |v| v.nickname.as_str());
-    let them = app
-        .view
-        .as_ref()
+    let view = app.view.as_ref();
+    let me = view.map_or("você", |v| v.nickname.as_str());
+    let them = view
         .and_then(|v| v.peer_nickname.as_deref())
         .unwrap_or("aguardando...");
-    frame.render_widget(Block::bordered().title(format!(" Sua frota ({me}) ")), own);
-    frame.render_widget(
-        Block::bordered().title(format!(" Adversário ({them}) ")),
-        target,
+    let total = FLEET_COMPOSITION.len();
+    let mine_afloat = view
+        .and_then(|v| v.own.as_ref())
+        .map_or(total, |o| o.ships_afloat());
+    let theirs_afloat = view.map_or(total, |v| total - v.target.sunk().len());
+
+    let own_block = pane(
+        format!(" Sua frota ({me}) "),
+        mine_afloat,
+        board::OWN_LEGEND,
     );
+    let own_lines = board::own_lines(view.and_then(|v| v.own.as_ref()));
+    render_board(frame, own_block, own_lines, own);
+
+    let target_block = pane(
+        format!(" Adversário ({them}) "),
+        theirs_afloat,
+        board::TARGET_LEGEND,
+    );
+    let target_lines = match view {
+        Some(v) => board::target_lines(&v.target, v.pending_shot),
+        None => board::target_lines(&TargetBoard::new().view(), None),
+    };
+    render_board(frame, target_block, target_lines, target);
+}
+
+/// A board pane: the title on the left, ships still afloat on the right,
+/// the legend in the bottom border.
+fn pane(title: String, afloat: usize, legend: &'static str) -> Block<'static> {
+    Block::bordered()
+        .title(title)
+        .title_top(Line::from(format!(" {} ", ships_afloat(afloat))).right_aligned())
+        .title_bottom(Line::from(legend).style(Style::default().fg(Color::DarkGray)))
+}
+
+/// `6 navios`, `1 navio`, `nenhum navio`.
+pub fn ships_afloat(n: usize) -> String {
+    match n {
+        0 => "nenhum navio".into(),
+        1 => "1 navio".into(),
+        n => format!("{n} navios"),
+    }
+}
+
+/// Draws `lines` (a board) centred horizontally inside `block`.
+fn render_board(frame: &mut Frame, block: Block, lines: Vec<Line>, area: Rect) {
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let pad = inner.width.saturating_sub(board::BOARD_WIDTH) / 2;
+    let board_area = Rect {
+        x: inner.x + pad,
+        width: inner.width - pad,
+        ..inner
+    };
+    frame.render_widget(Paragraph::new(lines), board_area);
 }
 
 /// One line saying what is going on and what the player can do.
@@ -86,9 +137,21 @@ pub fn status_line(app: &App, now: Instant) -> Paragraph<'static> {
                 Style::default().fg(Color::Black).bg(Color::Green),
             ),
             Some((Phase::AguardandoResultado, _)) => {
-                (" Aguardando o resultado...".to_owned(), normal)
+                let shot = app.view.as_ref().and_then(|v| v.pending_shot);
+                let text = match shot {
+                    Some(coord) => format!(" Aguardando o resultado do tiro em {coord}..."),
+                    None => " Aguardando o resultado...".to_owned(),
+                };
+                (text, normal)
             }
-            Some((Phase::VezDoOutro, _)) => (" Vez do adversário".to_owned(), normal),
+            Some((Phase::VezDoOutro, _)) => {
+                let peer = app.view.as_ref().and_then(|v| v.peer_nickname.as_deref());
+                let text = match peer {
+                    Some(peer) => format!(" Vez de {peer}: aguarde o tiro"),
+                    None => " Vez do adversário".to_owned(),
+                };
+                (text, Style::default().fg(Color::Black).bg(Color::Cyan))
+            }
             Some((Phase::Pausado, role)) => {
                 let left = app
                     .reconnect_deadline
@@ -284,5 +347,62 @@ mod tests {
             battleship_core::GameOutcome::Won,
         ));
         assert!(screen(&app).contains(" Fim de jogo, você venceu"));
+    }
+
+    #[test]
+    fn boards_are_drawn_with_labels_and_counts() {
+        let mut inputs = started();
+        // The guest's first shot hits my CR at C4; I miss at B7.
+        inputs.push(Input::Shoot("B7".parse().unwrap()));
+        inputs.push(Input::Received(parse("RESULTADO 1 AGUA").unwrap()));
+        inputs.push(Input::Received(parse("TIRO 1 C4").unwrap()));
+        let mut app = App::new();
+        app.view = Some(game_in(inputs).view());
+        let text = screen(&app);
+        // Column numbers and row letters on both boards.
+        assert_eq!(
+            text.matches("1  2  3  4  5  6  7  8  9 10").count(),
+            2,
+            "{text}"
+        );
+        let row_c = text.lines().find(|l| l.contains(" C ")).unwrap();
+        assert_eq!(row_c.matches(" C ").count(), 2, "{row_c}");
+        // My CR at C4 is hit; my miss at B7 shows on the target board.
+        assert!(row_c.contains(board::HIT), "{row_c}");
+        let row_b = text.lines().find(|l| l.contains(" B ")).unwrap();
+        assert!(row_b.contains(board::MISS), "{row_b}");
+        assert!(text.contains("6 navios"), "{text}");
+        assert!(text.contains("navio ✕ atingido"), "legend: {text}");
+        assert!(text.contains("Sua vez"), "{text}");
+    }
+
+    #[test]
+    fn status_names_the_opponent_and_the_pending_shot() {
+        let mut app = App::new();
+        let mut inputs = started();
+        inputs.push(Input::Shoot("B7".parse().unwrap()));
+        app.view = Some(game_in(inputs.clone()).view());
+        let text = screen(&app);
+        assert!(
+            text.contains("Aguardando o resultado do tiro em B7..."),
+            "{text}"
+        );
+        // The unanswered shot is marked on the target board (row B).
+        let row_b = text.lines().find(|l| l.contains(" B ")).unwrap();
+        assert!(row_b.contains(board::PENDING), "{row_b}");
+
+        inputs.push(Input::Received(parse("RESULTADO 1 AGUA").unwrap()));
+        app.view = Some(game_in(inputs).view());
+        let text = screen(&app);
+        assert!(text.contains("Vez de beto: aguarde o tiro"), "{text}");
+        let row_b = text.lines().find(|l| l.contains(" B ")).unwrap();
+        assert!(!row_b.contains(board::PENDING), "{row_b}");
+    }
+
+    #[test]
+    fn ship_counts_read_well() {
+        assert_eq!(ships_afloat(6), "6 navios");
+        assert_eq!(ships_afloat(1), "1 navio");
+        assert_eq!(ships_afloat(0), "nenhum navio");
     }
 }
