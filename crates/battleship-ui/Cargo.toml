@@ -1,0 +1,8 @@
+[package]
+name = "battleship-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+battleship-core.workspace = true
+battleship-net.workspace = true
