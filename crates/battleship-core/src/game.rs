@@ -25,6 +25,12 @@
 //! duplicate: it is logged and ignored, never answered with `ERRO`, so the
 //! two sides cannot get into an error ping-pong.
 //!
+//! Retransmission: every `TIRO` sent arms a result timer (the session picks
+//! its length, 3 s). When it expires the same `TIRO` is resent and the timer
+//! re-armed. If the timer expires again after [`MAX_RESENDS`] consecutive
+//! resends, the game gives up on the connection ([`Output::ConnectionLost`])
+//! but keeps the pending `TIRO`, to resend it once the connection is back.
+//!
 //! Handled in every state: a malformed line gets `ERRO invalida`; a message
 //! the current state does not allow gets `ERRO turno`; an `ERRO` received is
 //! logged and shown but changes nothing; `TCHAU` received or `Quit` ends the
@@ -40,6 +46,10 @@ use crate::fleet::{Fleet, Ship};
 use crate::protocol::{ErrorReason, Message, PROTOCOL_VERSION, ShotResult};
 use crate::role::Role;
 use crate::verify::{Discrepancy, verify};
+
+/// Resends of one `TIRO` without an answer before the connection counts as
+/// lost. With a 3 s timer that is 15 s after the first resend.
+pub const MAX_RESENDS: u32 = 5;
 
 /// Everything that can happen to the game.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +90,11 @@ pub enum Output {
     Log(LogLevel, String),
     /// Close the connection. Nothing more will be sent.
     Close,
+    /// The connection looks dead although the socket has not reported it:
+    /// close the socket and handle it like any other lost connection (feed
+    /// back [`Input::ConnectionLost`] and reconnect). Unlike [`Output::Close`],
+    /// the game is not over.
+    ConnectionLost,
 }
 
 /// Log levels for [`Output::Log`]; the session maps them onto `log`.
@@ -109,6 +124,13 @@ pub enum UiEvent {
     ShotReceived { coord: Coord, result: ShotResult },
     /// A `Shoot` was refused locally; nothing was sent.
     ShotRejected { coord: Coord, reason: ShotRejection },
+    /// No answer to my shot yet: the same `TIRO` was sent again. `attempt`
+    /// counts the resends of this shot, from 1 to [`MAX_RESENDS`].
+    Resending {
+        seq: u32,
+        coord: Coord,
+        attempt: u32,
+    },
     /// The peer sent `ERRO`.
     PeerError(ErrorReason),
     /// Someone's last ship sank. My `FROTA` has been sent; the peer's is
@@ -214,6 +236,8 @@ pub struct Game {
     my_seq: u32,
     /// My `TIRO` still waiting for its `RESULTADO`: (seq, coord).
     pending: Option<(u32, Coord)>,
+    /// Consecutive resends of the pending `TIRO`.
+    resends: u32,
     /// Last `TIRO` seq from the peer that I accepted (0: none yet).
     peer_seq: u32,
     /// Every `RESULTADO` I sent, by seq, with the square it answered.
@@ -236,6 +260,7 @@ impl Game {
             peer_ready: false,
             my_seq: 0,
             pending: None,
+            resends: 0,
             peer_seq: 0,
             answered: BTreeMap::new(),
             outcome: None,
@@ -282,6 +307,7 @@ impl Game {
             }
             Input::PlaceFleet(fleet) => self.on_place_fleet(fleet, &mut out),
             Input::Shoot(coord) => self.on_shoot(coord, &mut out),
+            Input::ResultTimeout(seq) => self.on_result_timeout(seq, &mut out),
             Input::Quit => {
                 out.push(log(LogLevel::Info, "player quit".into()));
                 self.close(true, "you left the game", &mut out);
@@ -455,7 +481,9 @@ impl Game {
         let seq = self.my_seq;
         self.pending = Some((seq, coord));
         self.phase = Phase::AguardandoResultado;
+        self.resends = 0;
         out.push(Output::Send(Message::Tiro { seq, coord }));
+        out.push(Output::ArmTimer(seq));
         out.push(Output::Ui(UiEvent::ShotFired { seq, coord }));
     }
 
@@ -480,6 +508,7 @@ impl Game {
             }
         };
         self.pending = None;
+        out.push(Output::CancelTimer(seq));
         if let Err(e) = self.target.record(seq, pending, result) {
             // Cannot happen: on_shoot refuses squares already shot.
             out.push(log(LogLevel::Error, format!("RESULTADO {seq}: {e}")));
@@ -603,8 +632,55 @@ impl Game {
         self.close(true, reason, out);
     }
 
+    fn on_result_timeout(&mut self, seq: u32, out: &mut Vec<Output>) {
+        let coord = match self.pending {
+            Some((pending_seq, coord))
+                if pending_seq == seq && self.phase == Phase::AguardandoResultado =>
+            {
+                coord
+            }
+            // The RESULTADO arrived just before the timer fired, or the game
+            // moved on (e.g. paused): nothing to resend.
+            _ => {
+                out.push(log(
+                    LogLevel::Debug,
+                    format!("stale timeout for seq {seq} in {}", self.phase),
+                ));
+                return;
+            }
+        };
+        if self.resends >= MAX_RESENDS {
+            out.push(log(
+                LogLevel::Warn,
+                format!(
+                    "TIRO {seq} {coord}: no answer after {MAX_RESENDS} resends, connection lost"
+                ),
+            ));
+            // Keep the pending TIRO; it is resent once the connection is back.
+            self.resends = 0;
+            out.push(Output::ConnectionLost);
+            return;
+        }
+        self.resends += 1;
+        let attempt = self.resends;
+        out.push(log(
+            LogLevel::Warn,
+            format!("no answer to TIRO {seq} {coord}, resending ({attempt}/{MAX_RESENDS})"),
+        ));
+        out.push(Output::Send(Message::Tiro { seq, coord }));
+        out.push(Output::ArmTimer(seq));
+        out.push(Output::Ui(UiEvent::Resending {
+            seq,
+            coord,
+            attempt,
+        }));
+    }
+
     /// Ends the game: optionally says `TCHAU`, then closes.
     fn close(&mut self, say_tchau: bool, reason: &str, out: &mut Vec<Output>) {
+        if let Some((seq, _)) = self.pending {
+            out.push(Output::CancelTimer(seq));
+        }
         if say_tchau {
             out.push(Output::Send(Message::Tchau));
         }
@@ -1546,5 +1622,134 @@ mod tests {
         assert_eq!(messages.len(), 6);
         assert_eq!(m.host.view().outcome, Some(GameOutcome::Won));
         assert!(m.closed.0);
+    }
+
+    // ── Retransmission ─────────────────────────────────────────────────────
+
+    fn timers(out: &[Output]) -> Vec<Output> {
+        out.iter()
+            .filter(|o| matches!(o, Output::ArmTimer(_) | Output::CancelTimer(_)))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn tiro_arms_and_resultado_cancels_the_timer() {
+        let mut game = started(Role::Host);
+        let out = game.handle(Input::Shoot(c("B7")));
+        assert_eq!(timers(&out), [Output::ArmTimer(1)]);
+        let send = out.iter().position(|o| matches!(o, Output::Send(_)));
+        let arm = out.iter().position(|o| *o == Output::ArmTimer(1));
+        assert!(send < arm, "armed after the TIRO is written");
+
+        let out = game.handle(recv("RESULTADO 1 AGUA"));
+        assert_eq!(timers(&out), [Output::CancelTimer(1)]);
+    }
+
+    #[test]
+    fn single_timeout_resends_the_same_tiro() {
+        let mut game = started(Role::Host);
+        game.handle(Input::Shoot(c("B7")));
+        let out = game.handle(Input::ResultTimeout(1));
+        assert_eq!(sent(&out), ["TIRO 1 B7"], "same seq, same square");
+        assert_eq!(timers(&out), [Output::ArmTimer(1)]);
+        assert_eq!(
+            ui(&out),
+            [UiEvent::Resending {
+                seq: 1,
+                coord: c("B7"),
+                attempt: 1
+            }]
+        );
+        assert!(logs(&out, LogLevel::Warn)[0].contains("resending (1/5)"));
+        assert_eq!(game.phase(), Phase::AguardandoResultado);
+
+        // The answer finally arrives and the game goes on normally.
+        let out = game.handle(recv("RESULTADO 1 ACERTOU"));
+        assert_eq!(timers(&out), [Output::CancelTimer(1)]);
+        assert_eq!(game.phase(), Phase::VezDoOutro);
+        assert_eq!(game.target.shots().len(), 1);
+        // Its duplicate (answer to the resend) is ignored.
+        assert!(
+            game.handle(recv("RESULTADO 1 ACERTOU"))
+                .iter()
+                .all(|o| matches!(o, Output::Log(..)))
+        );
+    }
+
+    #[test]
+    fn five_unanswered_resends_lose_the_connection_and_keep_the_tiro() {
+        let mut game = started(Role::Host);
+        game.handle(Input::Shoot(c("B7")));
+        for attempt in 1..=MAX_RESENDS {
+            let out = game.handle(Input::ResultTimeout(1));
+            assert_eq!(sent(&out), ["TIRO 1 B7"], "resend {attempt}");
+            assert_eq!(timers(&out), [Output::ArmTimer(1)]);
+            assert_eq!(
+                ui(&out),
+                [UiEvent::Resending {
+                    seq: 1,
+                    coord: c("B7"),
+                    attempt
+                }]
+            );
+            assert!(!out.contains(&Output::ConnectionLost));
+        }
+        // The timer after the 5th resend: give up on the connection.
+        let out = game.handle(Input::ResultTimeout(1));
+        assert!(out.contains(&Output::ConnectionLost));
+        assert!(sent(&out).is_empty(), "no 6th resend");
+        assert!(timers(&out).is_empty(), "not re-armed");
+        assert!(!closes(&out), "the game is not over");
+        assert!(logs(&out, LogLevel::Warn)[0].contains("connection lost"));
+        assert_eq!(game.view().pending_shot, Some(c("B7")), "pending TIRO kept");
+        assert_eq!(game.my_seq, 1);
+    }
+
+    #[test]
+    fn resends_are_counted_per_shot() {
+        let mut game = started(Role::Host);
+        game.handle(Input::Shoot(c("B7")));
+        for _ in 0..4 {
+            game.handle(Input::ResultTimeout(1));
+        }
+        script(&mut game, vec![recv("RESULTADO 1 AGUA"), recv("TIRO 1 G7")]);
+        // A new shot starts again from zero: 5 more resends are allowed.
+        game.handle(Input::Shoot(c("B8")));
+        for attempt in 1..=MAX_RESENDS {
+            let out = game.handle(Input::ResultTimeout(2));
+            assert_eq!(sent(&out), ["TIRO 2 B8"], "resend {attempt}");
+        }
+        assert!(
+            game.handle(Input::ResultTimeout(2))
+                .contains(&Output::ConnectionLost)
+        );
+    }
+
+    #[test]
+    fn stale_timeouts_are_ignored() {
+        let mut game = started(Role::Host);
+        // A timeout that fires just after the RESULTADO arrived.
+        script(
+            &mut game,
+            vec![Input::Shoot(c("B7")), recv("RESULTADO 1 AGUA")],
+        );
+        let out = game.handle(Input::ResultTimeout(1));
+        assert!(sent(&out).is_empty() && timers(&out).is_empty());
+        assert_eq!(game.phase(), Phase::VezDoOutro);
+        // A timeout for a seq other than the pending one.
+        script(&mut game, vec![recv("TIRO 1 G7"), Input::Shoot(c("B8"))]);
+        let out = game.handle(Input::ResultTimeout(1));
+        assert!(sent(&out).is_empty() && timers(&out).is_empty());
+        assert_eq!(game.view().pending_shot, Some(c("B8")));
+    }
+
+    #[test]
+    fn ending_the_game_cancels_the_pending_timer() {
+        let mut game = started(Role::Host);
+        game.handle(Input::Shoot(c("B7")));
+        let out = game.handle(Input::Quit);
+        assert_eq!(timers(&out), [Output::CancelTimer(1)]);
+        assert!(closes(&out));
     }
 }
