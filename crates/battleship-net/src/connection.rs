@@ -147,7 +147,10 @@ impl Connection {
     pub fn split(self) -> io::Result<(ConnReader, ConnWriter)> {
         let reader = self.stream.try_clone()?;
         Ok((
-            ConnReader { stream: reader },
+            ConnReader {
+                stream: reader,
+                peer: self.peer,
+            },
             ConnWriter {
                 stream: self.stream,
                 peer: self.peer,
@@ -160,6 +163,13 @@ impl Connection {
 #[derive(Debug)]
 pub struct ConnReader {
     stream: TcpStream,
+    peer: SocketAddr,
+}
+
+impl ConnReader {
+    pub fn peer_addr(&self) -> SocketAddr {
+        self.peer
+    }
 }
 
 impl Read for ConnReader {
