@@ -1,0 +1,7 @@
+[package]
+name = "battleship-net"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+battleship-core.workspace = true
