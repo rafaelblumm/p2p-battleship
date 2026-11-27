@@ -16,6 +16,10 @@
 //! └────────────────────────────────────────────────────────────┘
 //! ```
 //!
+//! The ASCII art of [`home_art.txt`](home_art.txt) goes above the box when
+//! the terminal is tall enough, beside it when it is wide enough, and is
+//! left out otherwise.
+//!
 //! The nickname is checked with the same rules as `--apelido` before
 //! anything starts (spaces at either end are dropped). Choosing starts the connection in a background thread (accepting on
 //! [`DEFAULT_PORT`], or connecting to the typed address) so the screen stays
@@ -458,16 +462,102 @@ const NAME_ROW: u16 = 2;
 const ADDRESS_COLUMN: u16 = 26;
 const ADDRESS_ROW: u16 = 4;
 
-pub fn render(frame: &mut Frame, menu: &Menu) {
-    let area = frame.area();
-    let width = 64.min(area.width);
-    let height = 14.min(area.height);
-    let area = Rect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + (area.height - height) / 2,
-        width,
-        height,
+/// The home screen picture.
+const ART: &str = include_str!("home_art.txt");
+/// Size of the menu box.
+const BOX_WIDTH: u16 = 64;
+const BOX_HEIGHT: u16 = 14;
+
+fn art_lines() -> impl Iterator<Item = &'static str> {
+    ART.lines()
+}
+
+/// Width and height of the art, in cells.
+pub fn art_size() -> (u16, u16) {
+    let width = art_lines().map(|l| l.chars().count()).max().unwrap_or(0);
+    (width as u16, art_lines().count() as u16)
+}
+
+/// Where the art (if it fits) and the menu box go on a screen of `area`.
+pub fn layout(area: Rect) -> (Option<Rect>, Rect) {
+    let (art_w, art_h) = art_size();
+    let centred = |width: u16, height: u16| Rect {
+        x: area.x + area.width.saturating_sub(width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width: width.min(area.width),
+        height: height.min(area.height),
     };
+    let wide_enough = area.width >= art_w.max(BOX_WIDTH);
+    if wide_enough && area.height >= art_h + BOX_HEIGHT {
+        // Stacked: art on top, a blank line between if there is room.
+        let gap = u16::from(area.height > art_h + BOX_HEIGHT);
+        let group = centred(art_w.max(BOX_WIDTH), art_h + gap + BOX_HEIGHT);
+        let art = Rect {
+            x: area.x + (area.width - art_w) / 2,
+            y: group.y,
+            width: art_w,
+            height: art_h,
+        };
+        let boxed = Rect {
+            x: area.x + (area.width - BOX_WIDTH) / 2,
+            y: group.y + art_h + gap,
+            width: BOX_WIDTH,
+            height: BOX_HEIGHT,
+        };
+        return (Some(art), boxed);
+    }
+    let gap = 2;
+    if area.width >= art_w + gap + BOX_WIDTH && area.height >= art_h.max(BOX_HEIGHT) {
+        // Side by side, both centred vertically.
+        let group = centred(art_w + gap + BOX_WIDTH, art_h.max(BOX_HEIGHT));
+        let art = Rect {
+            x: group.x,
+            y: area.y + (area.height - art_h) / 2,
+            width: art_w,
+            height: art_h,
+        };
+        let boxed = Rect {
+            x: group.x + art_w + gap,
+            y: area.y + (area.height - BOX_HEIGHT) / 2,
+            width: BOX_WIDTH,
+            height: BOX_HEIGHT,
+        };
+        return (Some(art), boxed);
+    }
+    (None, centred(BOX_WIDTH, BOX_HEIGHT))
+}
+
+/// The art, waves in blue and the rest in grey.
+fn render_art(frame: &mut Frame, area: Rect) {
+    let sea = Style::default().fg(Color::Blue);
+    let rest = Style::default().fg(Color::Gray);
+    let lines: Vec<Line> = art_lines()
+        .map(|line| {
+            let mut spans = Vec::new();
+            let mut run = String::new();
+            let mut in_sea = false;
+            for c in line.chars() {
+                if (c == '~') != in_sea && !run.is_empty() {
+                    spans.push(Span::styled(
+                        std::mem::take(&mut run),
+                        if in_sea { sea } else { rest },
+                    ));
+                }
+                in_sea = c == '~';
+                run.push(c);
+            }
+            spans.push(Span::styled(run, if in_sea { sea } else { rest }));
+            Line::from(spans)
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+pub fn render(frame: &mut Frame, menu: &Menu) {
+    let (art, area) = layout(frame.area());
+    if let Some(art) = art {
+        render_art(frame, art);
+    }
     let block = Block::bordered().title(
         Line::from(" Batalha naval P2P ")
             .style(Style::default().add_modifier(Modifier::BOLD))
@@ -871,5 +961,101 @@ mod tests {
         assert!(text.contains("Apelido:      Ana Paula"), "{text}");
         menu.message = Some("Digite o seu apelido.".into());
         assert!(screen(&menu).contains("Digite o seu apelido."));
+    }
+
+    // ── Home screen art ────────────────────────────────────────────────────
+
+    fn screen_sized(menu: &Menu, width: u16, height: u16) -> (Vec<String>, TestBackend) {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| render(f, menu)).unwrap();
+        let backend = terminal.backend().clone();
+        let buffer = backend.buffer();
+        let rows = (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect();
+        (rows, backend)
+    }
+
+    #[test]
+    fn the_art_is_the_expected_size() {
+        assert_eq!(art_size(), (64, 25));
+        assert!(ART.contains("PGMG"), "the artist's signature is kept");
+        assert!(ART.contains(r"=====\\\\\\ V/"), "backslashes kept as typed");
+    }
+
+    #[test]
+    fn small_terminals_show_only_the_menu() {
+        let (art, boxed) = layout(Rect::new(0, 0, 80, 24));
+        assert_eq!(art, None);
+        assert_eq!(boxed, Rect::new(8, 5, BOX_WIDTH, BOX_HEIGHT));
+        let (rows, _) = screen_sized(&Menu::new(None), 80, 24);
+        assert!(!rows.iter().any(|r| r.contains("PGMG")));
+    }
+
+    #[test]
+    fn tall_terminals_show_the_art_above_the_menu() {
+        let (art, boxed) = layout(Rect::new(0, 0, 80, 40));
+        let art = art.expect("fits above");
+        assert_eq!(art.height, 25);
+        assert_eq!(boxed.y, art.y + 25 + 1, "one blank line between");
+        assert!(boxed.bottom() <= 40);
+
+        let (rows, _) = screen_sized(&Menu::new(None), 80, 40);
+        // Every line of the art, exactly, on consecutive rows.
+        for (i, line) in art_lines().enumerate() {
+            let row = &rows[art.y as usize + i];
+            let drawn: String = row
+                .chars()
+                .skip(art.x as usize)
+                .take(line.chars().count())
+                .collect();
+            assert_eq!(drawn, line, "art line {i}");
+        }
+        assert!(rows[boxed.y as usize].contains("Batalha naval P2P"));
+        // Exactly 39 rows: no gap, still stacked.
+        let (art, boxed) = layout(Rect::new(0, 0, 80, 39));
+        assert_eq!(boxed.y, art.unwrap().bottom());
+    }
+
+    #[test]
+    fn wide_terminals_show_the_art_beside_the_menu() {
+        let (art, boxed) = layout(Rect::new(0, 0, 140, 30));
+        let art = art.expect("fits beside");
+        assert_eq!(boxed.x, art.right() + 2);
+        assert!(boxed.right() <= 140);
+        let (rows, _) = screen_sized(&Menu::new(None), 140, 30);
+        let signature = rows.iter().position(|r| r.contains("PGMG")).unwrap();
+        assert!(rows[signature].find("PGMG").unwrap() < boxed.x as usize);
+    }
+
+    #[test]
+    fn waves_are_blue() {
+        let (art, _) = layout(Rect::new(0, 0, 80, 40));
+        let art = art.unwrap();
+        let (_, backend) = screen_sized(&Menu::new(None), 80, 40);
+        let buffer = backend.buffer();
+        // Line 19 of the art: ",/~~~...": the first '~' is at column 37.
+        let wave = &buffer[(art.x + 37, art.y + 19)];
+        assert_eq!((wave.symbol(), wave.fg), ("~", Color::Blue));
+        let ship = &buffer[(art.x + 35, art.y + 19)];
+        assert_eq!((ship.symbol(), ship.fg), (",", Color::Gray));
+    }
+
+    #[test]
+    fn the_cursor_follows_the_box_when_the_art_is_shown() {
+        let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
+        let mut menu = Menu::new(None);
+        type_text(&mut menu, "ana");
+        terminal.draw(|f| render(f, &menu)).unwrap();
+        let (_, boxed) = layout(Rect::new(0, 0, 80, 40));
+        let inner = Block::bordered().inner(boxed);
+        assert_eq!(
+            terminal.get_cursor_position().unwrap(),
+            (inner.x + NAME_COLUMN + 3, inner.y + NAME_ROW).into()
+        );
     }
 }
