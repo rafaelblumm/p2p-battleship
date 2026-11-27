@@ -16,6 +16,7 @@
 use std::time::Instant;
 
 use battleship_core::fleet::FLEET_COMPOSITION;
+use battleship_core::verify::Discrepancy;
 use battleship_core::{CloseReason, GameOutcome, Phase, Role, TargetBoard};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -43,9 +44,14 @@ pub fn render(frame: &mut Frame, app: &App) {
 
     let now = Instant::now();
     render_boards(frame, app, own, target);
-    render_overlay(frame, app, boards, now);
+    render_pause_banner(frame, app, boards, now);
     frame.render_widget(status_line(app, now), status);
-    render_log(frame, app, log);
+    // Once the session is over, the result takes the message log's place,
+    // leaving the boards (and the revealed fleet) in view.
+    match (app.ended, app.session_done) {
+        (Some(reason), true) => render_final(frame, app, reason, log),
+        _ => render_log(frame, app, log),
+    }
     render_input(frame, app, input);
 }
 
@@ -56,16 +62,10 @@ pub fn secs_left(deadline: Instant, now: Instant) -> u64 {
     left.div_ceil(1000) as u64
 }
 
-/// A box over the boards: the pause banner while reconnecting, or the final
-/// message once the session has ended.
-fn render_overlay(frame: &mut Frame, app: &App, boards: Rect, now: Instant) {
-    let content = if let (Some(reason), true) = (app.ended, app.session_done) {
-        Some(final_box(app, reason))
-    } else if app.ended.is_none() && app.view.as_ref().is_some_and(|v| v.phase == Phase::Pausado) {
-        Some(pause_banner(app, now))
-    } else {
-        None
-    };
+/// The pause banner, over the boards, while reconnecting.
+fn render_pause_banner(frame: &mut Frame, app: &App, boards: Rect, now: Instant) {
+    let paused = app.view.as_ref().is_some_and(|v| v.phase == Phase::Pausado);
+    let content = (paused && app.ended.is_none()).then(|| pause_banner(app, now));
     let Some((block, lines)) = content else {
         return;
     };
@@ -135,54 +135,135 @@ pub fn pause_banner(app: &App, now: Instant) -> (Block<'static>, Vec<Line<'stati
     (Block::bordered().style(style), lines)
 }
 
-/// How the game ended, and how to leave.
-pub fn final_box(app: &App, reason: CloseReason) -> (Block<'static>, Vec<Line<'static>>) {
-    let (title, style) = match reason {
-        CloseReason::ReconnectFailed => (
-            " Jogo abandonado ",
-            Style::default().fg(Color::White).bg(Color::Red),
-        ),
-        CloseReason::Finished(GameOutcome::Won) => (
-            " Vitória! ",
-            Style::default().fg(Color::Black).bg(Color::Green),
-        ),
-        CloseReason::Finished(GameOutcome::Lost) => (
-            " Derrota ",
-            Style::default().fg(Color::White).bg(Color::Blue),
-        ),
-        _ => (
-            " Fim de jogo ",
-            Style::default().fg(Color::Black).bg(Color::Gray),
-        ),
+/// The end of the game, in place of the message log: who won, the check
+/// of the opponent's fleet, and how to leave.
+fn render_final(frame: &mut Frame, app: &App, reason: CloseReason, area: Rect) {
+    let (title, color) = match reason {
+        CloseReason::ReconnectFailed => (" Jogo abandonado ", Color::Red),
+        CloseReason::Finished(GameOutcome::Won) => (" Vitória! ", Color::Green),
+        CloseReason::Finished(GameOutcome::Lost) => (" Derrota ", Color::Blue),
+        _ => (" Fim de jogo ", Color::Gray),
     };
-    let mut lines = vec![Line::from(format!(
-        "{}.",
-        capitalize(&text::close_reason(reason))
-    ))];
-    if reason == CloseReason::ReconnectFailed {
-        lines.push(Line::from("A conexão não voltou a tempo."));
-    }
-    match app.view.as_ref().and_then(|v| v.verification.as_ref()) {
-        Some(found) if found.is_empty() => {
-            lines.push(Line::from(
-                "A frota do adversário confere com as respostas.",
-            ));
-        }
-        Some(found) => lines.push(Line::from(format!(
-            "{} problema(s) na frota do adversário (veja as mensagens).",
-            found.len()
-        ))),
-        None => {}
-    }
-    lines.push(Line::from("Pressione Enter ou Esc para sair."));
     let block = Block::bordered()
+        .border_style(Style::default().fg(color))
         .title(
             Line::from(title)
-                .style(Style::default().add_modifier(Modifier::BOLD))
+                .style(Style::default().fg(color).add_modifier(Modifier::BOLD))
                 .centered(),
-        )
-        .style(style);
-    (block, lines)
+        );
+    let inner = block.inner(area);
+    let lines = final_lines(app, reason, inner.width.into(), inner.height.into());
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+/// The final panel's text, wrapped to `width` and cut to `height` rows: a
+/// long list of mismatches is shortened with "... e mais N".
+pub fn final_lines(
+    app: &App,
+    reason: CloseReason,
+    width: usize,
+    height: usize,
+) -> Vec<Line<'static>> {
+    let width = width.max(10);
+    let view = app.view.as_ref();
+    let me = view.map_or("você".to_owned(), |v| format!("{} (você)", v.nickname));
+    let them = view
+        .and_then(|v| v.peer_nickname.clone())
+        .unwrap_or_else(|| "adversário".into());
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let good = Style::default()
+        .fg(Color::Green)
+        .add_modifier(Modifier::BOLD);
+    let bad = Style::default().fg(Color::Red).add_modifier(Modifier::BOLD);
+
+    let mut head: Vec<(String, Style)> = match reason {
+        CloseReason::Finished(GameOutcome::Won) => {
+            vec![(format!("Vencedor: {me} · Perdedor: {them}"), bold)]
+        }
+        CloseReason::Finished(GameOutcome::Lost) => {
+            vec![(format!("Vencedor: {them} · Perdedor: {me}"), bold)]
+        }
+        _ => vec![(
+            format!("{}.", capitalize(&text::close_reason(reason))),
+            bold,
+        )],
+    };
+    if reason == CloseReason::ReconnectFailed {
+        head.push(("A conexão não voltou a tempo.".into(), Style::default()));
+    }
+    let mut items: Vec<Vec<String>> = Vec::new();
+    match view.and_then(|v| v.verification.as_ref()) {
+        Some(found) if found.is_empty() => head.push((
+            "Frota do adversário consistente: todas as respostas conferem.".into(),
+            good,
+        )),
+        Some(found) => {
+            head.push((
+                format!(
+                    "Frota do adversário inconsistente, {} divergência(s):",
+                    found.len()
+                ),
+                bad,
+            ));
+            for d in found {
+                let mut wrapped = wrap_words(&text::discrepancy(d), width - 2).into_iter();
+                let mut item = vec![format!("• {}", wrapped.next().unwrap_or_default())];
+                item.extend(wrapped.map(|l| format!("  {l}")));
+                items.push(item);
+            }
+        }
+        None if matches!(reason, CloseReason::Finished(_)) => {
+            head.push(("O adversário não revelou a frota.".into(), bad));
+        }
+        None => {}
+    }
+
+    let mut lines: Vec<Line<'static>> = head
+        .into_iter()
+        .flat_map(|(text, style)| {
+            wrap_words(&text, width)
+                .into_iter()
+                .map(move |l| Line::from(l).style(style))
+        })
+        .collect();
+    let footer = [
+        Line::from(""),
+        Line::from("Pressione qualquer tecla para sair.").style(bold),
+    ];
+    // Rows left for the mismatch list.
+    let room = height.saturating_sub(lines.len() + footer.len());
+    let total: usize = items.iter().map(Vec::len).sum();
+    let mismatch = Style::default().fg(Color::Magenta);
+    if total <= room {
+        lines.extend(
+            items
+                .into_iter()
+                .flatten()
+                .map(|l| Line::from(l).style(mismatch)),
+        );
+    } else {
+        // Whole items only, keeping one row for "... e mais N".
+        let mut used = 0;
+        let mut shown = 0;
+        for item in &items {
+            if used + item.len() + 1 > room {
+                break;
+            }
+            used += item.len();
+            shown += 1;
+        }
+        for item in &items[..shown] {
+            lines.extend(item.iter().map(|l| Line::from(l.clone()).style(mismatch)));
+        }
+        if room > 0 {
+            lines.push(Line::from(format!(
+                "  ... e mais {} divergência(s)",
+                items.len() - shown
+            )));
+        }
+    }
+    lines.extend(footer);
+    lines
 }
 
 fn render_boards(frame: &mut Frame, app: &App, own: Rect, target: Rect) {
@@ -205,18 +286,34 @@ fn render_boards(frame: &mut Frame, app: &App, own: Rect, target: Rect) {
     let own_lines = board::own_lines(view.and_then(|v| v.own.as_ref()));
     render_board(frame, own_block, own_lines, own);
 
-    let target_block = pane(
-        format!(" Adversário ({them}) "),
-        theirs_afloat,
-        board::TARGET_LEGEND,
-    );
+    let revealed = view.and_then(|v| v.peer_fleet.clone());
+    let legend = if revealed.is_some() {
+        board::REVEALED_LEGEND
+    } else {
+        board::TARGET_LEGEND
+    };
+    let target_block = pane(format!(" Adversário ({them}) "), theirs_afloat, legend);
     let target_lines = match view {
         Some(v) => {
-            // The cursor only matters when a shot can be fired.
-            let cursor = (v.phase == Phase::MinhaVez).then(|| app.cursor());
-            board::target_lines(&v.target, v.pending_shot, cursor)
+            let mismatched = v
+                .verification
+                .iter()
+                .flatten()
+                .filter_map(|d| match d {
+                    Discrepancy::WrongResult { shot, .. } => Some(shot.coord),
+                    Discrepancy::InvalidFleet(_) => None,
+                })
+                .collect();
+            let marks = board::TargetMarks {
+                pending: v.pending_shot,
+                // The cursor only matters when a shot can be fired.
+                cursor: (v.phase == Phase::MinhaVez).then(|| app.cursor()),
+                revealed: revealed.unwrap_or_default(),
+                mismatched,
+            };
+            board::target_lines(&v.target, &marks)
         }
-        None => board::target_lines(&TargetBoard::new().view(), None, None),
+        None => board::target_lines(&TargetBoard::new().view(), &board::TargetMarks::default()),
     };
     render_board(frame, target_block, target_lines, target);
 }
@@ -638,44 +735,120 @@ mod tests {
                 reason: CloseReason::ReconnectFailed,
             },
         ));
-        // Until the session thread is done the box waits (the banner goes).
+        // Until the session thread is done the panel waits (the banner goes).
         assert!(!screen(&app).contains("PAUSADO — reconectando"));
         assert!(!screen(&app).contains("Jogo abandonado"));
         app.on_session_ended();
         let text = screen(&app);
         for part in [
             "Jogo abandonado",
-            "Não foi possível restabelecer a conexão, jogo",
-            "abandonado.",
+            "Não foi possível restabelecer a conexão, jogo abandonado.",
             "A conexão não voltou a tempo.",
-            "Pressione Enter ou Esc para sair.",
+            "Pressione qualquer tecla para sair.",
         ] {
             assert!(text.contains(part), "{part:?} missing:\n{text}");
         }
-        assert!(
-            text.contains(" Não foi possível restabelecer a conexão"),
-            "status: {text}"
-        );
     }
 
-    #[test]
-    fn finished_game_box_reports_the_fleet_check() {
-        let mut app = App::new();
+    /// A host that won with its first shot and got this FROTA back.
+    fn finished(frota: &str) -> App {
         let mut game = game_in(started());
         game.handle(Input::Shoot("B7".parse().unwrap()));
         game.handle(Input::Received(
             parse("RESULTADO 1 AFUNDOU DE FIM").unwrap(),
         ));
-        game.handle(Input::Received(parse("FROTA DE:B7:H").unwrap()));
+        game.handle(Input::Received(parse(frota).unwrap()));
+        let mut app = App::new();
         app.view = Some(game.view());
         app.ended = Some(CloseReason::Finished(GameOutcome::Won));
         app.session_done = true;
-        let text = screen(&app);
+        app
+    }
+
+    #[test]
+    fn end_screen_names_the_winner_and_the_loser() {
+        let text = screen(&finished("FROTA DE:B7:H"));
         assert!(text.contains("Vitória!"), "{text}");
-        assert!(text.contains("Fim de jogo, você venceu."), "{text}");
         assert!(
-            text.contains("2 problema(s) na frota do adversário"),
+            text.contains("Vencedor: ana (você) · Perdedor: beto"),
             "{text}"
+        );
+
+        let mut lost = finished("FROTA DE:B7:H");
+        lost.ended = Some(CloseReason::Finished(GameOutcome::Lost));
+        let text = screen(&lost);
+        assert!(text.contains("Derrota"), "{text}");
+        assert!(
+            text.contains("Vencedor: beto · Perdedor: ana (você)"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn end_screen_shows_the_revealed_fleet_on_the_target_board() {
+        // The DE at B7-B8: B7 got AFUNDOU before B8 was hit, so B7 is a
+        // mismatch and B8 shows the revealed, never-shot square.
+        let text = screen(&finished("FROTA DE:B7:H"));
+        let row_b = text.lines().find(|l| l.contains(" B ")).unwrap();
+        let target_half: String = row_b.chars().skip(40).collect();
+        assert!(target_half.contains(board::MISMATCH), "{row_b}");
+        assert!(target_half.contains(board::SHIP), "{row_b}");
+        assert!(text.contains("■ revelado ! diverge"), "legend:\n{text}");
+    }
+
+    #[test]
+    fn end_screen_lists_the_mismatches() {
+        let text = screen(&finished("FROTA DE:B7:H"));
+        assert!(
+            text.contains("Frota do adversário inconsistente, 2 divergência(s):"),
+            "{text}"
+        );
+        assert!(
+            text.contains("• frota revelada inválida: frota incompleta"),
+            "{text}"
+        );
+        assert!(
+            text.contains("• tiro 1: respondeu AFUNDOU DE FIM em B7"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Pressione qualquer tecla para sair."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn end_screen_reports_a_consistent_fleet() {
+        // Only the check result matters for this text: no mismatches.
+        let mut app = finished("FROTA DE:B7:H");
+        if let Some(view) = app.view.as_mut() {
+            view.verification = Some(vec![]);
+        }
+        let text = screen(&app);
+        assert!(
+            text.contains("Frota do adversário consistente: todas as respostas conferem."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_long_mismatch_list_is_cut_to_fit() {
+        let app = finished("FROTA DE:B7:H");
+        let mut view = app.view.clone().unwrap();
+        let one = view.verification.as_ref().unwrap()[1].clone();
+        view.verification = Some(vec![one; 20]);
+        let mut app = app;
+        app.view = Some(view);
+        let lines = final_lines(&app, CloseReason::Finished(GameOutcome::Won), 76, 11);
+        let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        assert_eq!(text.len(), 11, "{text:#?}");
+        assert!(text.iter().any(|l| l.contains("... e mais")), "{text:#?}");
+        assert_eq!(text.last().unwrap(), "Pressione qualquer tecla para sair.");
+        let shown = text.iter().filter(|l| l.starts_with("• ")).count();
+        let more = text.iter().find(|l| l.contains("... e mais")).unwrap();
+        assert!(
+            more.contains(&format!("{} divergência(s)", 20 - shown)),
+            "{more}"
         );
     }
 

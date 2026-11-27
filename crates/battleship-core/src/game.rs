@@ -283,6 +283,8 @@ pub struct GameView {
     pub outcome: Option<GameOutcome>,
     /// The check of the peer's `FROTA`, once it arrived.
     pub verification: Option<Vec<Discrepancy>>,
+    /// The peer's fleet as revealed in its `FROTA`, once it arrived.
+    pub peer_fleet: Option<Vec<Ship>>,
     /// While `Pausado`: the phase the game resumes in.
     pub paused_from: Option<Phase>,
 }
@@ -311,6 +313,7 @@ pub struct Game {
     answered: BTreeMap<u32, (Coord, ShotResult)>,
     outcome: Option<GameOutcome>,
     verification: Option<Vec<Discrepancy>>,
+    peer_fleet: Option<Vec<Ship>>,
     /// While `Pausado`: the phase to return to.
     paused_from: Option<Phase>,
     /// My `RETOMAR` for the current reconnection has been sent.
@@ -338,6 +341,7 @@ impl Game {
             answered: BTreeMap::new(),
             outcome: None,
             verification: None,
+            peer_fleet: None,
             paused_from: None,
             retomar_sent: false,
             early_frota: None,
@@ -361,6 +365,7 @@ impl Game {
             pending_shot: self.pending.map(|(_, coord)| coord),
             outcome: self.outcome,
             verification: self.verification.clone(),
+            peer_fleet: self.peer_fleet.clone(),
             paused_from: self.paused_from,
         }
     }
@@ -820,6 +825,7 @@ impl Game {
             out.push(log(LogLevel::Warn, format!("FROTA check: {d}")));
         }
         self.verification = Some(found.clone());
+        self.peer_fleet = Some(ships);
         out.push(Output::Ui(UiEvent::Verified(found)));
         let outcome = self.outcome.expect("Fim has an outcome");
         self.close(true, CloseReason::Finished(outcome), out);
@@ -1563,9 +1569,12 @@ mod tests {
         assert!(tchau < out.iter().position(|o| *o == Output::Close));
         assert_eq!(game.phase(), Phase::Encerrado);
         assert_eq!(game.view().verification, Some(found));
-        assert!(
-            matches!(ui(&out).last(), Some(UiEvent::Closed { reason: CloseReason::Finished(GameOutcome::Won) }))
-        );
+        assert!(matches!(
+            ui(&out).last(),
+            Some(UiEvent::Closed {
+                reason: CloseReason::Finished(GameOutcome::Won)
+            })
+        ));
     }
 
     #[test]
@@ -1609,9 +1618,12 @@ mod tests {
         let out = game.handle(recv("TCHAU"));
         assert!(sent(&out).is_empty(), "no TCHAU back");
         assert!(closes(&out));
-        assert!(
-            matches!(ui(&out).last(), Some(UiEvent::Closed { reason: CloseReason::PeerLeftWithoutFrota }))
-        );
+        assert!(matches!(
+            ui(&out).last(),
+            Some(UiEvent::Closed {
+                reason: CloseReason::PeerLeftWithoutFrota
+            })
+        ));
         assert_eq!(game.phase(), Phase::Encerrado);
         assert_eq!(game.view().verification, None);
     }
@@ -2242,9 +2254,21 @@ mod tests {
         let out = game.handle(Input::ReconnectFailed);
         assert!(sent(&out).is_empty(), "nobody to say TCHAU to");
         assert!(closes(&out));
-        assert!(
-            matches!(ui(&out).last(), Some(UiEvent::Closed { reason: CloseReason::ReconnectFailed }))
-        );
+        assert!(matches!(
+            ui(&out).last(),
+            Some(UiEvent::Closed {
+                reason: CloseReason::ReconnectFailed
+            })
+        ));
         assert_eq!(game.phase(), Phase::Encerrado);
+    }
+
+    #[test]
+    fn the_view_keeps_the_revealed_fleet() {
+        let mut game = host_that_won();
+        assert_eq!(game.view().peer_fleet, None);
+        game.handle(recv("FROTA DE:B7:H"));
+        let revealed: Ship = "DE:B7:H".parse().unwrap();
+        assert_eq!(game.view().peer_fleet, Some(vec![revealed]));
     }
 }

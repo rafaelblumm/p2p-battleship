@@ -11,7 +11,9 @@
 //! (one row of column numbers, ten rows A to J). The lines are drawn with a
 //! `Paragraph`, which clips on small terminals instead of panicking.
 
-use battleship_core::{BOARD_SIZE, Coord, OwnBoardView, OwnCell, TargetBoardView, TargetCell};
+use battleship_core::{
+    BOARD_SIZE, Coord, OwnBoardView, OwnCell, Ship, TargetBoardView, TargetCell,
+};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -26,11 +28,14 @@ pub const SHIP: &str = "■";
 pub const HIT: &str = "✕";
 pub const SUNK: &str = "▓";
 pub const PENDING: &str = "?";
+pub const MISMATCH: &str = "!";
 
 /// Legend for the own board (shown in its bottom border).
 pub const OWN_LEGEND: &str = " ■ navio ✕ atingido ▓ afundado ○ água ";
 /// Legend for the target board.
 pub const TARGET_LEGEND: &str = " ○ água ✕ acertou CR afundou ? espera ";
+/// Legend for the target board once the opponent's fleet is revealed.
+pub const REVEALED_LEGEND: &str = " ○ água ✕ acerto ■ revelado ! diverge ";
 
 fn water() -> Style {
     Style::default().fg(Color::DarkGray)
@@ -64,17 +69,26 @@ pub fn own_lines(view: Option<&OwnBoardView>) -> Vec<Line<'static>> {
     )
 }
 
+/// Extra marks on the target board, beyond the answers already received.
+#[derive(Debug, Clone, Default)]
+pub struct TargetMarks {
+    /// My shot waiting for its `RESULTADO`.
+    pub pending: Option<Coord>,
+    /// The selected square (highlighted).
+    pub cursor: Option<Coord>,
+    /// The opponent's fleet, once revealed at the end: drawn on squares I
+    /// never shot.
+    pub revealed: Vec<Ship>,
+    /// Squares whose answer did not match the revealed fleet.
+    pub mismatched: Vec<Coord>,
+}
+
 /// The opponent's board as far as I know it: my shots and their answers.
-/// The square of a sinking shot shows the ship's code; `pending` marks a
-/// shot still waiting for its `RESULTADO`; `cursor` is highlighted.
-pub fn target_lines(
-    view: &TargetBoardView,
-    pending: Option<Coord>,
-    cursor: Option<Coord>,
-) -> Vec<Line<'static>> {
+/// The square of a sinking shot shows the ship's code.
+pub fn target_lines(view: &TargetBoardView, marks: &TargetMarks) -> Vec<Line<'static>> {
     grid(|coord| {
-        let (text, style) = target_square(view, pending, coord);
-        if cursor == Some(coord) {
+        let (text, style) = target_square(view, marks, coord);
+        if marks.cursor == Some(coord) {
             (text, style.add_modifier(Modifier::REVERSED))
         } else {
             (text, style)
@@ -82,14 +96,23 @@ pub fn target_lines(
     })
 }
 
-fn target_square(view: &TargetBoardView, pending: Option<Coord>, coord: Coord) -> (String, Style) {
-    if pending == Some(coord) {
+fn target_square(view: &TargetBoardView, marks: &TargetMarks, coord: Coord) -> (String, Style) {
+    if marks.pending == Some(coord) {
         let style = Style::default()
             .fg(Color::Yellow)
             .add_modifier(Modifier::SLOW_BLINK);
         return (PENDING.into(), style);
     }
+    if marks.mismatched.contains(&coord) {
+        let style = Style::default()
+            .fg(Color::Magenta)
+            .add_modifier(Modifier::BOLD);
+        return (MISMATCH.into(), style);
+    }
     match view.cell(coord) {
+        TargetCell::Unknown if marks.revealed.iter().any(|s| s.covers(coord)) => {
+            (SHIP.into(), Style::default().fg(Color::Blue))
+        }
         TargetCell::Unknown => (WATER.into(), water()),
         TargetCell::Miss => (MISS.into(), miss()),
         TargetCell::Hit => (HIT.into(), hit()),
@@ -212,7 +235,11 @@ mod tests {
             fim: false,
         };
         target.record(3, c("C4"), sank).unwrap();
-        let lines = target_lines(&target.view(), Some(c("J10")), None);
+        let marks = TargetMarks {
+            pending: Some(c("J10")),
+            ..TargetMarks::default()
+        };
+        let lines = target_lines(&target.view(), &marks);
         assert_eq!(at(&lines, c("B7")), MISS);
         assert_eq!(at(&lines, c("C3")), HIT);
         assert_eq!(at(&lines, c("C4")), "CR");
@@ -224,7 +251,7 @@ mod tests {
     #[test]
     fn legends_fit_inside_a_pane() {
         // Half of an 80-column terminal, minus the borders.
-        for legend in [OWN_LEGEND, TARGET_LEGEND] {
+        for legend in [OWN_LEGEND, TARGET_LEGEND, REVEALED_LEGEND] {
             assert!(legend.chars().count() <= 38, "{legend}");
         }
     }
@@ -232,11 +259,33 @@ mod tests {
     #[test]
     fn cursor_square_is_highlighted() {
         let target = TargetBoard::new();
-        let lines = target_lines(&target.view(), None, Some(c("C5")));
+        let marks = TargetMarks {
+            cursor: Some(c("C5")),
+            ..TargetMarks::default()
+        };
+        let lines = target_lines(&target.view(), &marks);
         // Row C, square 5 (after the row label span).
         let span = &lines[1 + 2].spans[1 + 4];
         assert!(span.style.add_modifier.contains(Modifier::REVERSED));
         let other = &lines[1 + 2].spans[1 + 3];
         assert!(!other.style.add_modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn revealed_fleet_and_mismatches_are_drawn() {
+        let mut target = TargetBoard::new();
+        target.record(1, c("C4"), ShotResult::Acertou).unwrap();
+        target.record(2, c("G7"), ShotResult::Acertou).unwrap();
+        let marks = TargetMarks {
+            revealed: vec![Ship::new(ShipKind::CR, c("C4"), Orientation::Vertical).unwrap()],
+            mismatched: vec![c("G7")],
+            ..TargetMarks::default()
+        };
+        let lines = target_lines(&target.view(), &marks);
+        assert_eq!(at(&lines, c("C4")), HIT, "a shot square keeps its answer");
+        assert_eq!(at(&lines, c("D4")), SHIP, "never shot: the revealed ship");
+        assert_eq!(at(&lines, c("E4")), SHIP);
+        assert_eq!(at(&lines, c("F4")), WATER);
+        assert_eq!(at(&lines, c("G7")), MISMATCH);
     }
 }

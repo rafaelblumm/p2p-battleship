@@ -95,7 +95,7 @@ impl App {
         if self.quitting {
             self.exit = true;
         } else {
-            self.push(Tone::Info, "Pressione Enter ou Esc para sair.");
+            self.push(Tone::Info, "Pressione qualquer tecla para sair.");
         }
     }
 
@@ -107,9 +107,8 @@ impl App {
         let ctrl_c =
             key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
         if self.session_done {
-            if ctrl_c || matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
-                self.exit = true;
-            }
+            // The result is on screen: any key leaves.
+            self.exit = true;
             return None;
         }
         if ctrl_c || key.code == KeyCode::Esc {
@@ -278,18 +277,27 @@ mod tests {
     }
 
     #[test]
-    fn after_the_game_ends_enter_exits() {
-        let mut app = App::new();
-        let reason = CloseReason::Finished(battleship_core::GameOutcome::Won);
-        app.on_session_event(SessionEvent::Game(UiEvent::Closed { reason }));
-        assert_eq!(app.ended, Some(reason));
-        app.on_session_ended();
-        assert!(!app.exit, "the player reads the result first");
-        assert!(app.log.last().unwrap().text.contains("Pressione Enter"));
-        type_text(&mut app, "x");
-        assert_eq!(app.input, "", "no more input");
-        app.on_key(key(KeyCode::Enter));
-        assert!(app.exit);
+    fn after_the_game_ends_any_key_exits() {
+        for code in [
+            KeyCode::Char('x'),
+            KeyCode::Enter,
+            KeyCode::Esc,
+            KeyCode::Up,
+        ] {
+            let mut app = App::new();
+            let reason = CloseReason::Finished(battleship_core::GameOutcome::Won);
+            app.on_session_event(SessionEvent::Game(UiEvent::Closed { reason }));
+            assert_eq!(app.ended, Some(reason));
+            app.on_session_ended();
+            assert!(!app.exit, "the player reads the result first");
+            assert_eq!(
+                app.log.last().unwrap().text,
+                "Pressione qualquer tecla para sair."
+            );
+            assert_eq!(app.on_key(key(code)), None, "no command after the end");
+            assert!(app.exit, "{code:?}");
+            assert_eq!(app.input, "");
+        }
     }
 
     #[test]
