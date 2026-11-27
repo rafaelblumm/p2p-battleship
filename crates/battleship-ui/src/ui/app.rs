@@ -7,6 +7,7 @@ use battleship_core::{BOARD_SIZE, CloseReason, Coord, GameView, Phase, TargetCel
 use battleship_net::session::{SessionEvent, UiCommand};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use super::placement::{self, Placement};
 use super::text;
 
 /// Longest text the input line accepts.
@@ -51,6 +52,10 @@ pub struct App {
     /// The square selected on the target board (row, column), moved with
     /// the arrow keys.
     pub cursor: (usize, usize),
+    /// Fleet placement, before the game starts.
+    pub placement: Placement,
+    /// The placement instructions have been shown.
+    placement_intro: bool,
 }
 
 impl App {
@@ -71,7 +76,21 @@ impl App {
 
     pub fn on_session_event(&mut self, event: SessionEvent) {
         match event {
-            SessionEvent::View(view) => self.view = Some(*view),
+            SessionEvent::View(view) => {
+                self.view = Some(*view);
+                if self.placing() && !self.placement_intro {
+                    self.placement_intro = true;
+                    self.push(
+                        Tone::Info,
+                        "Posicione a sua frota: as setas movem o navio, R gira, \
+                         Enter posiciona e Backspace desfaz.",
+                    );
+                    self.push(
+                        Tone::Info,
+                        "Você também pode digitar a posição, por exemplo: B2 H.",
+                    );
+                }
+            }
             SessionEvent::Reconnecting { deadline } => self.reconnect_deadline = Some(deadline),
             SessionEvent::Game(event) => {
                 match &event {
@@ -120,10 +139,19 @@ impl App {
             return Some(UiCommand::Quit);
         }
         match key.code {
+            // R rotates the ship being placed, unless the player is typing.
+            KeyCode::Char('r' | 'R') if self.placing() && self.input.is_empty() => {
+                self.placement.rotate();
+                None
+            }
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if self.input.chars().count() < MAX_INPUT {
                     self.input.push(c);
                 }
+                None
+            }
+            KeyCode::Backspace if self.input.is_empty() && self.placing() => {
+                self.undo_ship();
                 None
             }
             KeyCode::Backspace => {
@@ -136,7 +164,11 @@ impl App {
             KeyCode::Right => self.move_cursor(0, 1),
             KeyCode::Enter => {
                 let text = std::mem::take(&mut self.input);
-                self.submit(text.trim())
+                if self.placing() {
+                    self.submit_placement(text.trim())
+                } else {
+                    self.submit(text.trim())
+                }
             }
             _ => None,
         }
@@ -147,11 +179,108 @@ impl App {
         Coord::new(self.cursor.0, self.cursor.1).expect("the cursor stays on the board")
     }
 
-    /// Moves the cursor, stopping at the edges.
+    /// Moves the cursor (the ship being placed, or the target square),
+    /// stopping at the edges.
     fn move_cursor(&mut self, rows: isize, cols: isize) -> Option<UiCommand> {
+        if self.placing() {
+            self.placement.move_cursor(rows, cols);
+            return None;
+        }
         let step = |at: usize, by: isize| at.saturating_add_signed(by).min(BOARD_SIZE - 1);
         self.cursor = (step(self.cursor.0, rows), step(self.cursor.1, cols));
         None
+    }
+
+    /// The placement screen is active: the game has not started, and my
+    /// fleet is not placed yet.
+    pub fn placing(&self) -> bool {
+        !self.placement.is_sent()
+            && self.view.as_ref().is_some_and(|v| {
+                matches!(v.phase, Phase::Conectando | Phase::Posicionando) && !v.fleet_placed
+            })
+    }
+
+    /// Enter during placement: place the next ship (typed position, or the
+    /// cursor), or confirm a complete fleet.
+    fn submit_placement(&mut self, text: &str) -> Option<UiCommand> {
+        if self.placement.is_complete() {
+            if !text.is_empty() {
+                self.push(
+                    Tone::Warn,
+                    "A frota está completa: pressione Enter sem digitar nada para confirmar, \
+                     ou Backspace para desfazer.",
+                );
+                return None;
+            }
+            return match self.placement.confirm() {
+                Ok(fleet) => {
+                    self.push(Tone::Good, "Frota confirmada.");
+                    Some(UiCommand::PlaceFleet(fleet))
+                }
+                Err(e) => {
+                    self.push(
+                        Tone::Bad,
+                        format!("Frota inválida: {}.", text::fleet_error(&e)),
+                    );
+                    None
+                }
+            };
+        }
+        let (start, orientation) = if text.is_empty() {
+            (self.placement.cursor(), self.placement.orientation())
+        } else {
+            match placement::parse_position(text) {
+                Ok((coord, orientation)) => {
+                    (coord, orientation.unwrap_or(self.placement.orientation()))
+                }
+                Err(e) => {
+                    self.push(
+                        Tone::Warn,
+                        format!(
+                            "Posição inválida '{text}': {}. Exemplo: B2 H.",
+                            text::coord_error(&e)
+                        ),
+                    );
+                    return None;
+                }
+            }
+        };
+        let kind = self.placement.next_kind()?;
+        let where_ = format!("{start} ({})", text::orientation_name(orientation));
+        match self.placement.place(start, orientation)? {
+            Ok(_) => {
+                self.push(
+                    Tone::Info,
+                    format!("{} posicionado em {where_}.", text::capitalized_name(kind)),
+                );
+                if self.placement.is_complete() {
+                    self.push(
+                        Tone::Good,
+                        "Frota completa! Pressione Enter para confirmar \
+                         ou Backspace para desfazer o último navio.",
+                    );
+                }
+            }
+            Err(e) => self.push(
+                Tone::Warn,
+                format!(
+                    "Não é possível posicionar o {} em {where_}: {}.",
+                    kind.name(),
+                    text::placement_error(&e)
+                ),
+            ),
+        }
+        None
+    }
+
+    fn undo_ship(&mut self) {
+        match self.placement.undo() {
+            Some(ship) => self.push(
+                Tone::Info,
+                format!("{} removido.", text::capitalized_name(ship.kind())),
+            ),
+            None => self.push(Tone::Warn, "Nenhum navio para desfazer."),
+        }
     }
 
     /// Enter on the input line: a typed square (`B7`, `b7`, `B 7`), or with
@@ -480,9 +609,14 @@ mod tests {
             last_message(&app),
             "O jogo está pausado; aguarde a reconexão."
         );
-        // Before the game.
+        // Fleet placed, waiting for the opponent's: before the game.
+        let mut game = Game::new(Role::Host, "ana");
+        game.handle(Input::Connected);
+        game.handle(Input::Received(parse("OLA 1 beto").unwrap()));
+        game.handle(Input::PlaceFleet(fleet()));
         let mut app = App::new();
-        app.view = Some(Game::new(Role::Host, "ana").view());
+        app.view = Some(game.view());
+        assert!(!app.placing());
         assert_eq!(enter(&mut app, "C3"), None);
         assert_eq!(last_message(&app), "O jogo ainda não começou.");
     }
@@ -514,5 +648,152 @@ mod tests {
         let line = app.log.last().unwrap();
         assert_eq!(line.text, "Seu tiro em B7: acertou!");
         assert_eq!(line.tone, Tone::Good);
+    }
+
+    // ── Placement ──────────────────────────────────────────────────────────
+
+    /// An app on the placement screen: handshake done, fleet not placed.
+    fn placing_app() -> App {
+        let mut game = Game::new(Role::Guest, "beto");
+        game.handle(Input::Connected);
+        game.handle(Input::Received(parse("OLA 1 ana").unwrap()));
+        let mut app = App::new();
+        app.on_session_event(SessionEvent::View(Box::new(game.view())));
+        assert!(app.placing());
+        app
+    }
+
+    #[test]
+    fn placement_starts_with_instructions() {
+        let app = placing_app();
+        let texts: Vec<&str> = app.log.iter().map(|l| l.text.as_str()).collect();
+        assert!(texts[0].contains("R gira"), "{texts:?}");
+        assert!(texts[1].contains("B2 H"), "{texts:?}");
+        // Shown once, not on every view.
+        let mut app = app;
+        let view = app.view.clone().unwrap();
+        app.on_session_event(SessionEvent::View(Box::new(view)));
+        assert_eq!(app.log.len(), 2);
+    }
+
+    #[test]
+    fn whole_fleet_by_typing_then_confirm() {
+        let mut app = placing_app();
+        for pos in ["a1 h", "B1H", "c1 h", "D1 H", "e1 h", "F1 H"] {
+            assert_eq!(enter(&mut app, pos), None, "{pos}");
+        }
+        assert!(app.placement.is_complete());
+        assert!(last_message(&app).starts_with("Frota completa!"));
+        let command = app.on_key(key(KeyCode::Enter));
+        let Some(UiCommand::PlaceFleet(fleet)) = command else {
+            panic!("{command:?}")
+        };
+        let kinds: Vec<_> = fleet.ships().iter().map(|s| s.kind()).collect();
+        assert_eq!(kinds, battleship_core::fleet::FLEET_COMPOSITION);
+        assert_eq!(fleet.ships()[1].to_string(), "EN:B1:H");
+        assert!(!app.placing(), "sent: the placement screen is over");
+        assert_eq!(last_message(&app), "Frota confirmada.");
+    }
+
+    #[test]
+    fn placing_with_the_cursor_and_rotation() {
+        let mut app = placing_app();
+        // PA at A1, horizontal (the defaults).
+        assert_eq!(app.on_key(key(KeyCode::Enter)), None);
+        assert_eq!(
+            last_message(&app),
+            "Porta-aviões posicionado em A1 (horizontal)."
+        );
+        // EN: down two, rotate, place at C1 vertical.
+        app.on_key(key(KeyCode::Down));
+        app.on_key(key(KeyCode::Down));
+        app.on_key(key(KeyCode::Char('r')));
+        assert_eq!(app.placement.orientation(), Orientation::Vertical);
+        assert_eq!(app.input, "", "R rotated instead of typing");
+        app.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            last_message(&app),
+            "Encouraçado posicionado em C1 (vertical)."
+        );
+        assert_eq!(app.placement.placed()[1].to_string(), "EN:C1:V");
+    }
+
+    #[test]
+    fn r_is_typed_when_the_input_is_not_empty() {
+        let mut app = placing_app();
+        type_text(&mut app, "B2");
+        app.on_key(key(KeyCode::Char('R')));
+        assert_eq!(app.input, "B2R");
+        assert_eq!(app.placement.orientation(), Orientation::Horizontal);
+    }
+
+    #[test]
+    fn invalid_positions_are_refused_with_the_reason() {
+        let mut app = placing_app();
+        enter(&mut app, "A8 H");
+        assert_eq!(
+            last_message(&app),
+            "Não é possível posicionar o porta-aviões em A8 (horizontal): \
+             PA:A8:H não cabe no tabuleiro."
+        );
+        enter(&mut app, "A1 H");
+        enter(&mut app, "A2 V");
+        assert_eq!(
+            last_message(&app),
+            "Não é possível posicionar o encouraçado em A2 (vertical): \
+             EN:A2:V se sobrepõe a PA:A1:H em A2."
+        );
+        assert_eq!(app.placement.placed().len(), 1);
+        enter(&mut app, "Z9 H");
+        assert_eq!(
+            last_message(&app),
+            "Posição inválida 'Z9 H': a linha 'Z' não é uma letra de A a J. Exemplo: B2 H."
+        );
+    }
+
+    #[test]
+    fn backspace_deletes_typing_first_then_undoes() {
+        let mut app = placing_app();
+        app.on_key(key(KeyCode::Backspace));
+        assert_eq!(last_message(&app), "Nenhum navio para desfazer.");
+        enter(&mut app, "A1 H");
+        type_text(&mut app, "B");
+        app.on_key(key(KeyCode::Backspace));
+        assert_eq!(app.input, "");
+        assert_eq!(
+            app.placement.placed().len(),
+            1,
+            "only the typed letter went"
+        );
+        app.on_key(key(KeyCode::Backspace));
+        assert_eq!(app.placement.placed().len(), 0);
+        assert_eq!(last_message(&app), "Porta-aviões removido.");
+    }
+
+    #[test]
+    fn a_complete_fleet_can_be_undone_before_confirming() {
+        let mut app = placing_app();
+        for pos in ["A1 H", "B1 H", "C1 H", "D1 H", "E1 H", "F1 H"] {
+            enter(&mut app, pos);
+        }
+        app.on_key(key(KeyCode::Backspace));
+        assert!(!app.placement.is_complete());
+        enter(&mut app, "J1 H");
+        assert!(app.placement.is_complete());
+        // Typing something instead of confirming is refused.
+        assert_eq!(enter(&mut app, "B2 H"), None);
+        assert!(last_message(&app).starts_with("A frota está completa"));
+        let Some(UiCommand::PlaceFleet(fleet)) = app.on_key(key(KeyCode::Enter)) else {
+            panic!("not confirmed")
+        };
+        assert_eq!(fleet.ships()[5].to_string(), "DE:J1:H");
+    }
+
+    #[test]
+    fn arrows_move_the_placement_not_the_target_cursor() {
+        let mut app = placing_app();
+        app.on_key(key(KeyCode::Right));
+        assert_eq!(app.placement.cursor(), c("A2"));
+        assert_eq!(app.cursor(), c("A1"));
     }
 }

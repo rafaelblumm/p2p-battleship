@@ -11,6 +11,7 @@
 mod app;
 mod board;
 mod draw;
+mod placement;
 mod terminal;
 mod text;
 

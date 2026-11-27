@@ -5,8 +5,8 @@
 
 use battleship_core::verify::Discrepancy;
 use battleship_core::{
-    CloseReason, CoordError, ErrorReason, FleetError, GameOutcome, PlacementError, ShipKind,
-    ShotRejection, ShotResult, TargetCell, UiEvent,
+    CloseReason, CoordError, ErrorReason, FleetError, GameOutcome, Orientation, PlacementError,
+    ShipKind, ShotRejection, ShotResult, TargetCell, UiEvent,
 };
 
 use super::app::Tone;
@@ -133,6 +133,22 @@ pub fn peer_error(reason: &ErrorReason) -> String {
         Some(meaning) => format!("O adversário enviou ERRO {reason}: {meaning}."),
         None => format!("O adversário enviou ERRO {reason}."),
     }
+}
+
+pub fn orientation_name(orientation: Orientation) -> &'static str {
+    match orientation {
+        Orientation::Horizontal => "horizontal",
+        Orientation::Vertical => "vertical",
+    }
+}
+
+/// `Porta-aviões`, `Cruzador`...: a ship's name at the start of a sentence.
+pub fn capitalized_name(kind: ShipKind) -> String {
+    let name = kind.name();
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// Why a typed square is not a square.
