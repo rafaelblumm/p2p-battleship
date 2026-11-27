@@ -16,12 +16,12 @@
 use std::time::Instant;
 
 use battleship_core::fleet::FLEET_COMPOSITION;
-use battleship_core::{Phase, Role, TargetBoard};
+use battleship_core::{CloseReason, GameOutcome, Phase, Role, TargetBoard};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, Tone};
 use super::board;
@@ -41,10 +41,148 @@ pub fn render(frame: &mut Frame, app: &App) {
     let [own, target] =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(boards);
 
+    let now = Instant::now();
     render_boards(frame, app, own, target);
-    frame.render_widget(status_line(app, Instant::now()), status);
+    render_overlay(frame, app, boards, now);
+    frame.render_widget(status_line(app, now), status);
     render_log(frame, app, log);
     render_input(frame, app, input);
+}
+
+/// Whole seconds left until `deadline`, rounded up (30 right after the drop,
+/// 1 in the last second).
+pub fn secs_left(deadline: Instant, now: Instant) -> u64 {
+    let left = deadline.saturating_duration_since(now).as_millis();
+    left.div_ceil(1000) as u64
+}
+
+/// A box over the boards: the pause banner while reconnecting, or the final
+/// message once the session has ended.
+fn render_overlay(frame: &mut Frame, app: &App, boards: Rect, now: Instant) {
+    let content = if let (Some(reason), true) = (app.ended, app.session_done) {
+        Some(final_box(app, reason))
+    } else if app.ended.is_none() && app.view.as_ref().is_some_and(|v| v.phase == Phase::Pausado) {
+        Some(pause_banner(app, now))
+    } else {
+        None
+    };
+    let Some((block, lines)) = content else {
+        return;
+    };
+    let width = 52.min(boards.width);
+    // Wrap each line by words to the inside of the box, keeping its style.
+    let inner = usize::from(width.saturating_sub(2)).max(1);
+    let lines: Vec<Line> = lines
+        .into_iter()
+        .flat_map(|line| {
+            let style = line.style;
+            wrap_words(&line.to_string(), inner)
+                .into_iter()
+                .map(move |text| Line::from(text).style(style))
+        })
+        .collect();
+    let height = (lines.len() as u16 + 2).min(boards.height);
+    let area = Rect {
+        x: boards.x + (boards.width - width) / 2,
+        y: boards.y + (boards.height - height) / 2,
+        width,
+        height,
+    };
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).block(block).centered(), area);
+}
+
+/// Splits `text` into lines of at most `width` characters, breaking between
+/// words (a single word longer than `width` gets a line of its own).
+pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let needed =
+            current.chars().count() + usize::from(!current.is_empty()) + word.chars().count();
+        if !current.is_empty() && needed > width {
+            lines.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+    }
+    if !current.is_empty() || lines.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+/// "PAUSADO — reconectando" with the time left.
+pub fn pause_banner(app: &App, now: Instant) -> (Block<'static>, Vec<Line<'static>>) {
+    let style = Style::default().fg(Color::Black).bg(Color::Yellow);
+    let host = app.view.as_ref().is_some_and(|v| v.role == Role::Host);
+    let waiting = if host {
+        "Aguardando o adversário se conectar de novo."
+    } else {
+        "Tentando conectar de novo ao anfitrião."
+    };
+    let left = match app.reconnect_deadline {
+        Some(deadline) => format!("Conexão perdida. Restam {} s.", secs_left(deadline, now)),
+        None => "Conexão perdida.".to_owned(),
+    };
+    let lines = vec![
+        Line::from("PAUSADO — reconectando").style(Style::default().add_modifier(Modifier::BOLD)),
+        Line::from(left),
+        Line::from(waiting),
+    ];
+    (Block::bordered().style(style), lines)
+}
+
+/// How the game ended, and how to leave.
+pub fn final_box(app: &App, reason: CloseReason) -> (Block<'static>, Vec<Line<'static>>) {
+    let (title, style) = match reason {
+        CloseReason::ReconnectFailed => (
+            " Jogo abandonado ",
+            Style::default().fg(Color::White).bg(Color::Red),
+        ),
+        CloseReason::Finished(GameOutcome::Won) => (
+            " Vitória! ",
+            Style::default().fg(Color::Black).bg(Color::Green),
+        ),
+        CloseReason::Finished(GameOutcome::Lost) => (
+            " Derrota ",
+            Style::default().fg(Color::White).bg(Color::Blue),
+        ),
+        _ => (
+            " Fim de jogo ",
+            Style::default().fg(Color::Black).bg(Color::Gray),
+        ),
+    };
+    let mut lines = vec![Line::from(format!(
+        "{}.",
+        capitalize(&text::close_reason(reason))
+    ))];
+    if reason == CloseReason::ReconnectFailed {
+        lines.push(Line::from("A conexão não voltou a tempo."));
+    }
+    match app.view.as_ref().and_then(|v| v.verification.as_ref()) {
+        Some(found) if found.is_empty() => {
+            lines.push(Line::from(
+                "A frota do adversário confere com as respostas.",
+            ));
+        }
+        Some(found) => lines.push(Line::from(format!(
+            "{} problema(s) na frota do adversário (veja as mensagens).",
+            found.len()
+        ))),
+        None => {}
+    }
+    lines.push(Line::from("Pressione Enter ou Esc para sair."));
+    let block = Block::bordered()
+        .title(
+            Line::from(title)
+                .style(Style::default().add_modifier(Modifier::BOLD))
+                .centered(),
+        )
+        .style(style);
+    (block, lines)
 }
 
 fn render_boards(frame: &mut Frame, app: &App, own: Rect, target: Rect) {
@@ -156,18 +294,12 @@ pub fn status_line(app: &App, now: Instant) -> Paragraph<'static> {
                 };
                 (text, Style::default().fg(Color::Black).bg(Color::Cyan))
             }
-            Some((Phase::Pausado, role)) => {
-                let left = app
-                    .reconnect_deadline
-                    .map(|d| d.saturating_duration_since(now).as_secs())
-                    .map_or(String::new(), |s| format!(" (restam {s} s)"));
-                let who = if role == Role::Host {
-                    "aguardando o adversário"
-                } else {
-                    "reconectando"
-                };
+            Some((Phase::Pausado, _)) => {
+                let left = app.reconnect_deadline.map_or(String::new(), |d| {
+                    format!(" (restam {} s)", secs_left(d, now))
+                });
                 (
-                    format!(" PAUSADO: conexão perdida, {who}{left}"),
+                    format!(" PAUSADO — reconectando{left}"),
                     Style::default()
                         .fg(Color::Black)
                         .bg(Color::Yellow)
@@ -328,7 +460,7 @@ mod tests {
             .map(|x| terminal.backend().buffer()[(x, 0)].symbol().to_owned())
             .collect();
         assert!(
-            line.contains("PAUSADO") && line.contains("restam 25 s"),
+            line.contains(" PAUSADO — reconectando (restam 25 s)"),
             "{line}"
         );
     }
@@ -439,5 +571,123 @@ mod tests {
         inputs.push(Input::Shoot("B7".parse().unwrap()));
         app.view = Some(game_in(inputs).view());
         assert!(!target_square_reversed(&app, 2, 1), "hidden while waiting");
+    }
+
+    // ── Pause banner and final message ─────────────────────────────────────
+
+    fn paused_app(role: Role) -> App {
+        let mut game = Game::new(role, "ana");
+        for input in started() {
+            game.handle(input);
+        }
+        game.handle(Input::ConnectionLost);
+        let mut app = App::new();
+        app.view = Some(game.view());
+        app.reconnect_deadline = Some(Instant::now() + Duration::from_secs(25));
+        app
+    }
+
+    #[test]
+    fn pause_banner_shows_over_the_boards_with_the_time_left() {
+        let text = screen(&paused_app(Role::Host));
+        assert!(text.contains("PAUSADO — reconectando"), "{text}");
+        assert!(text.contains("Conexão perdida. Restam 25 s."), "{text}");
+        assert!(
+            text.contains("Aguardando o adversário se conectar de novo."),
+            "{text}"
+        );
+        // The banner sits in the board area (the first 13 rows).
+        let row = text
+            .lines()
+            .position(|l| l.contains("PAUSADO — reconectando"))
+            .unwrap();
+        assert!(row < BOARD_HEIGHT as usize, "row {row}");
+        let guest = screen(&paused_app(Role::Guest));
+        assert!(
+            guest.contains("Tentando conectar de novo ao anfitrião."),
+            "{guest}"
+        );
+    }
+
+    #[test]
+    fn no_banner_when_not_paused() {
+        let mut app = App::new();
+        app.view = Some(game_in(started()).view());
+        assert!(!screen(&app).contains("PAUSADO"));
+    }
+
+    #[test]
+    fn the_countdown_rounds_up() {
+        let now = Instant::now();
+        assert_eq!(secs_left(now + Duration::from_millis(30_000), now), 30);
+        assert_eq!(secs_left(now + Duration::from_millis(29_001), now), 30);
+        assert_eq!(secs_left(now + Duration::from_millis(400), now), 1);
+        assert_eq!(secs_left(now, now), 0);
+        assert_eq!(
+            secs_left(now, now + Duration::from_secs(1)),
+            0,
+            "past the deadline"
+        );
+    }
+
+    #[test]
+    fn abandoned_game_shows_a_final_message() {
+        let mut app = paused_app(Role::Guest);
+        app.on_session_event(battleship_net::session::SessionEvent::Game(
+            battleship_core::UiEvent::Closed {
+                reason: CloseReason::ReconnectFailed,
+            },
+        ));
+        // Until the session thread is done the box waits (the banner goes).
+        assert!(!screen(&app).contains("PAUSADO — reconectando"));
+        assert!(!screen(&app).contains("Jogo abandonado"));
+        app.on_session_ended();
+        let text = screen(&app);
+        for part in [
+            "Jogo abandonado",
+            "Não foi possível restabelecer a conexão, jogo",
+            "abandonado.",
+            "A conexão não voltou a tempo.",
+            "Pressione Enter ou Esc para sair.",
+        ] {
+            assert!(text.contains(part), "{part:?} missing:\n{text}");
+        }
+        assert!(
+            text.contains(" Não foi possível restabelecer a conexão"),
+            "status: {text}"
+        );
+    }
+
+    #[test]
+    fn finished_game_box_reports_the_fleet_check() {
+        let mut app = App::new();
+        let mut game = game_in(started());
+        game.handle(Input::Shoot("B7".parse().unwrap()));
+        game.handle(Input::Received(
+            parse("RESULTADO 1 AFUNDOU DE FIM").unwrap(),
+        ));
+        game.handle(Input::Received(parse("FROTA DE:B7:H").unwrap()));
+        app.view = Some(game.view());
+        app.ended = Some(CloseReason::Finished(GameOutcome::Won));
+        app.session_done = true;
+        let text = screen(&app);
+        assert!(text.contains("Vitória!"), "{text}");
+        assert!(text.contains("Fim de jogo, você venceu."), "{text}");
+        assert!(
+            text.contains("2 problema(s) na frota do adversário"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn overlay_text_wraps_by_words() {
+        assert_eq!(wrap_words("a bb ccc dddd", 6), ["a bb", "ccc", "dddd"]);
+        assert_eq!(wrap_words("palavragrande x", 4), ["palavragrande", "x"]);
+        assert_eq!(wrap_words("", 10), [""]);
+        assert_eq!(
+            wrap_words("água é ótimo", 8),
+            ["água é", "ótimo"],
+            "counts characters"
+        );
     }
 }

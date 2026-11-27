@@ -5,8 +5,8 @@
 
 use battleship_core::verify::Discrepancy;
 use battleship_core::{
-    CloseReason, CoordError, FleetError, GameOutcome, PlacementError, ShipKind, ShotRejection,
-    ShotResult, TargetCell, UiEvent,
+    CloseReason, CoordError, ErrorReason, FleetError, GameOutcome, PlacementError, ShipKind,
+    ShotRejection, ShotResult, TargetCell, UiEvent,
 };
 
 use super::app::Tone;
@@ -65,14 +65,11 @@ pub fn describe(event: &UiEvent) -> Vec<(Tone, String)> {
         } => one(
             Tone::Warn,
             format!(
-                "Sem resposta, reenviando o tiro {seq} ({coord}), tentativa {attempt}/{}.",
+                "Sem resposta, reenviando tiro {seq} ({coord}), tentativa {attempt}/{}.",
                 battleship_core::MAX_RESENDS
             ),
         ),
-        UiEvent::PeerError(reason) => one(
-            Tone::Warn,
-            format!("O adversário informou um erro: {reason}."),
-        ),
+        UiEvent::PeerError(reason) => one(Tone::Warn, peer_error(reason)),
         UiEvent::Paused => one(
             Tone::Bad,
             "Conexão perdida. Jogo pausado, tentando reconectar...".into(),
@@ -120,6 +117,21 @@ pub fn shot_result(result: ShotResult) -> String {
         ShotResult::Afundou { ship, fim: true } => {
             format!("afundou o {}, o último navio!", ship.name())
         }
+    }
+}
+
+/// An `ERRO` received from the peer: the code as sent, and what it means.
+pub fn peer_error(reason: &ErrorReason) -> String {
+    let meaning = match reason {
+        ErrorReason::Versao => Some("versão do protocolo incompatível"),
+        ErrorReason::Invalida => Some("ele não entendeu a nossa última mensagem"),
+        ErrorReason::Turno => Some("mensagem fora de hora"),
+        ErrorReason::Repetida => Some("casa já atingida"),
+        ErrorReason::Other(_) => None,
+    };
+    match meaning {
+        Some(meaning) => format!("O adversário enviou ERRO {reason}: {meaning}."),
+        None => format!("O adversário enviou ERRO {reason}."),
     }
 }
 
@@ -274,7 +286,7 @@ mod tests {
                 coord: c("B7"),
                 attempt: 2
             }),
-            "Sem resposta, reenviando o tiro 3 (B7), tentativa 2/5."
+            "Sem resposta, reenviando tiro 3 (B7), tentativa 2/5."
         );
         assert_eq!(
             first(UiEvent::ShotReceived {
@@ -354,5 +366,27 @@ mod tests {
         );
         let err = Ship::new(ShipKind::DE, c("A10"), Orientation::Horizontal).unwrap_err();
         assert_eq!(placement_error(&err), "DE:A10:H não cabe no tabuleiro");
+    }
+
+    #[test]
+    fn peer_errors_name_the_code_and_explain_it() {
+        assert_eq!(
+            first(UiEvent::PeerError(ErrorReason::Turno)),
+            "O adversário enviou ERRO turno: mensagem fora de hora."
+        );
+        assert_eq!(
+            first(UiEvent::PeerError(ErrorReason::Repetida)),
+            "O adversário enviou ERRO repetida: casa já atingida."
+        );
+        assert_eq!(
+            first(UiEvent::PeerError(ErrorReason::Other(
+                "coordenada fora".into()
+            ))),
+            "O adversário enviou ERRO coordenada fora."
+        );
+        assert_eq!(
+            describe(&UiEvent::PeerError(ErrorReason::Invalida))[0].0,
+            Tone::Warn
+        );
     }
 }
