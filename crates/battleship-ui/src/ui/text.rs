@@ -151,6 +151,21 @@ pub fn capitalized_name(kind: ShipKind) -> String {
     })
 }
 
+/// A network error in words the player understands.
+pub fn io_error(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        ConnectionRefused => "conexão recusada (o anfitrião já está esperando?)".into(),
+        TimedOut | WouldBlock => "tempo esgotado".into(),
+        AddrInUse => "a porta já está em uso".into(),
+        PermissionDenied => "permissão negada".into(),
+        AddrNotAvailable => "endereço indisponível".into(),
+        HostUnreachable | NetworkUnreachable => "rede ou máquina inacessível".into(),
+        ConnectionReset | ConnectionAborted => "a conexão foi interrompida".into(),
+        _ => e.to_string(),
+    }
+}
+
 /// Why a typed square is not a square.
 pub fn coord_error(e: &CoordError) -> String {
     match e {

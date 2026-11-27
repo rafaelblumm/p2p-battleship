@@ -14,7 +14,11 @@ use cli::{Config, Mode};
 
 fn main() -> ExitCode {
     let config = Config::from_args();
-    match run(&config) {
+    let result = match config.mode {
+        Some(mode) => run(&config, mode),
+        None => run_menu(&config),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             log::error!("{message}");
@@ -24,15 +28,27 @@ fn main() -> ExitCode {
     }
 }
 
-/// Everything before the UI takes the terminal may report on stderr; after
-/// that, only the log file is written.
-fn run(config: &Config) -> Result<(), String> {
-    let role = config.role();
+/// No mode on the command line: the welcome menu picks it and connects.
+fn run_menu(config: &Config) -> Result<(), String> {
+    let reason = ui::run_with_menu(config.nickname.as_deref(), config.log.as_deref())
+        .map_err(|e| format!("erro no terminal: {e}"))?;
+    if let Some(reason) = reason {
+        log::info!("ui closed: {reason}");
+        // The terminal is restored by now, so this is safe to print.
+        eprintln!("{reason}");
+    }
+    Ok(())
+}
+
+/// Mode given on the command line. Everything before the UI takes the
+/// terminal may report on stderr; after that, only the log file is written.
+fn run(config: &Config, mode: Mode) -> Result<(), String> {
+    let role = mode.role();
     let log_path = logging::init(role, config.log.as_deref())
         .map_err(|e| format!("não foi possível abrir o arquivo de log: {e}"))?;
     log::info!("config: {config:?}");
 
-    let (conn, reconnect) = match config.mode {
+    let (conn, reconnect) = match mode {
         Mode::Listen { port } => {
             let host = Host::bind(port)
                 .map_err(|e| format!("não foi possível escutar na porta {port}: {e}"))?;
@@ -54,7 +70,11 @@ fn run(config: &Config) -> Result<(), String> {
     };
     log::info!("connected to {}", conn.peer_addr());
 
-    let game = Game::new(role, config.nickname.clone());
+    let nickname = config
+        .nickname
+        .clone()
+        .expect("clap requires --apelido with --escutar and --conectar");
+    let game = Game::new(role, nickname);
     let handle = session::spawn(game, conn, reconnect, SessionConfig::default())
         .map_err(|e| format!("não foi possível iniciar a sessão: {e}"))?;
     let reason = ui::run(handle).map_err(|e| format!("erro no terminal: {e}"))?;

@@ -1,5 +1,9 @@
 //! The terminal user interface (ratatui with the crossterm backend).
 //!
+//! Two entry points: [`run`] for a connection made on the command line, and
+//! [`run_with_menu`], which starts with the welcome menu ([`menu`]) and
+//! makes the connection itself.
+//!
 //! The main loop: drain the session's events into the [`App`] state, redraw,
 //! then wait briefly ([`POLL`]) for a key. Keys become [`UiCommand`]s for the
 //! session. The loop ends once the session has finished and the player has
@@ -11,15 +15,18 @@
 mod app;
 mod board;
 mod draw;
+mod menu;
 mod placement;
 mod terminal;
 mod text;
 
 use std::io;
+use std::path::Path;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
-use battleship_net::session::{SessionHandle, UiCommand};
+use battleship_core::Game;
+use battleship_net::session::{self, SessionConfig, SessionHandle, UiCommand};
 use ratatui::crossterm::event::{self, Event};
 
 use app::App;
@@ -31,7 +38,29 @@ const POLL: Duration = Duration::from_millis(50);
 
 /// Runs the UI until the game is over. Returns why the game ended.
 pub fn run(session: SessionHandle) -> io::Result<Option<String>> {
+    run_session(Tui::enter()?, session)
+}
+
+/// Shows the welcome menu, connects as the player chooses, then runs the
+/// game. `nickname` (from `--apelido`) prefills the menu's name field.
+/// Returns why the game ended, or `None` if the player left the menu.
+pub fn run_with_menu(nickname: Option<&str>, log: Option<&Path>) -> io::Result<Option<String>> {
     let mut tui = Tui::enter()?;
+    let Some((start, nickname)) = menu::run(&mut tui, nickname, log)? else {
+        log::info!("menu: the player left");
+        return Ok(None);
+    };
+    log::info!(
+        "menu: connected to {} as {}",
+        start.conn.peer_addr(),
+        start.role
+    );
+    let game = Game::new(start.role, nickname);
+    let session = session::spawn(game, start.conn, start.reconnect, SessionConfig::default())?;
+    run_session(tui, session)
+}
+
+fn run_session(mut tui: Tui, session: SessionHandle) -> io::Result<Option<String>> {
     let mut app = App::new();
     let result = main_loop(&mut tui, &mut app, &session);
     drop(tui); // restore the terminal before anything else
