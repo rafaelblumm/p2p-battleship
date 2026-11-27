@@ -278,12 +278,27 @@ fn render_boards(frame: &mut Frame, app: &App, own: Rect, target: Rect) {
         .map_or(total, |o| o.ships_afloat());
     let theirs_afloat = view.map_or(total, |v| total - v.target.sunk().len());
 
-    let own_block = pane(
-        format!(" Sua frota ({me}) "),
-        mine_afloat,
-        board::OWN_LEGEND,
-    );
-    let own_lines = board::own_lines(view.and_then(|v| v.own.as_ref()));
+    let (own_block, own_lines) = if app.placing() {
+        let placement = &app.placement;
+        let count = format!("{}/{total} navios", placement.placed().len());
+        let block = pane(
+            format!(" Sua frota ({me}) "),
+            count,
+            board::PLACEMENT_LEGEND,
+        );
+        let preview = placement.preview();
+        (
+            block,
+            board::placement_lines(placement.placed(), preview.as_ref()),
+        )
+    } else {
+        let block = pane(
+            format!(" Sua frota ({me}) "),
+            ships_afloat(mine_afloat),
+            board::OWN_LEGEND,
+        );
+        (block, board::own_lines(view.and_then(|v| v.own.as_ref())))
+    };
     render_board(frame, own_block, own_lines, own);
 
     let revealed = view.and_then(|v| v.peer_fleet.clone());
@@ -292,7 +307,11 @@ fn render_boards(frame: &mut Frame, app: &App, own: Rect, target: Rect) {
     } else {
         board::TARGET_LEGEND
     };
-    let target_block = pane(format!(" Adversário ({them}) "), theirs_afloat, legend);
+    let target_block = pane(
+        format!(" Adversário ({them}) "),
+        ships_afloat(theirs_afloat),
+        legend,
+    );
     let target_lines = match view {
         Some(v) => {
             let mismatched = v
@@ -320,11 +339,39 @@ fn render_boards(frame: &mut Frame, app: &App, own: Rect, target: Rect) {
 
 /// A board pane: the title on the left, ships still afloat on the right,
 /// the legend in the bottom border.
-fn pane(title: String, afloat: usize, legend: &'static str) -> Block<'static> {
+fn pane(title: String, count: String, legend: &'static str) -> Block<'static> {
     Block::bordered()
         .title(title)
-        .title_top(Line::from(format!(" {} ", ships_afloat(afloat))).right_aligned())
+        .title_top(Line::from(format!(" {count} ")).right_aligned())
         .title_bottom(Line::from(legend).style(Style::default().fg(Color::DarkGray)))
+}
+
+/// What to place next, and whether the preview's position is valid.
+fn placement_status(app: &App) -> (String, Style) {
+    let placement = &app.placement;
+    match placement.preview() {
+        None => (
+            " Frota completa: Enter confirma · Backspace desfaz o último navio".to_owned(),
+            Style::default().fg(Color::Black).bg(Color::Green),
+        ),
+        Some(preview) => {
+            let kind = preview.kind;
+            let text = format!(
+                " Posicione o {} ({}, {} casas) na {}",
+                kind.name(),
+                kind.code(),
+                kind.size(),
+                text::orientation_name(placement.orientation())
+            );
+            match preview.result {
+                Ok(_) => (text, Style::default().fg(Color::Black).bg(Color::Gray)),
+                Err(_) => (
+                    format!("{text}: posição inválida"),
+                    Style::default().fg(Color::White).bg(Color::Red),
+                ),
+            }
+        }
+    }
 }
 
 /// `6 navios`, `1 navio`, `nenhum navio`.
@@ -359,6 +406,8 @@ pub fn status_line(app: &App, now: Instant) -> Paragraph<'static> {
         )
     } else if app.quitting {
         (" Saindo do jogo...".to_owned(), normal)
+    } else if app.placing() {
+        placement_status(app)
     } else {
         match app.view.as_ref().map(|v| (v.phase, v.role)) {
             None | Some((Phase::Conectando, _)) => (" Conectando...".to_owned(), normal),
@@ -862,5 +911,81 @@ mod tests {
             ["água é", "ótimo"],
             "counts characters"
         );
+    }
+
+    // ── Placement screen ───────────────────────────────────────────────────
+
+    fn placing_app() -> App {
+        let mut game = Game::new(Role::Host, "ana");
+        game.handle(Input::Connected);
+        game.handle(Input::Received(parse("OLA 1 beto").unwrap()));
+        let mut app = App::new();
+        app.view = Some(game.view());
+        app
+    }
+
+    /// The colour of the own board's square (row, col), on an 80x30 screen.
+    fn own_square_fg(app: &App, row: u16, col: u16) -> (String, Color) {
+        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        terminal.draw(|f| render(f, app)).unwrap();
+        // Own pane starts at x=0; border 1, centring pad 2, row label 3.
+        let cell = &terminal.backend().buffer()[(1 + 2 + 3 + 3 * col + 2, 2 + row)];
+        (cell.symbol().to_owned(), cell.fg)
+    }
+
+    #[test]
+    fn the_preview_is_green_when_valid_and_red_when_not() {
+        let mut app = placing_app();
+        let (symbol, color) = own_square_fg(&app, 0, 0);
+        assert_eq!((symbol.as_str(), color), (board::SHIP, Color::Green));
+        assert!(screen(&app).contains("Posicione o porta-aviões (PA, 5 casas) na horizontal"));
+
+        app.placement.move_cursor(0, 7); // A8: off the board
+        let (_, color) = own_square_fg(&app, 0, 7);
+        assert_eq!(color, Color::Red);
+        assert!(screen(&app).contains("na horizontal: posição inválida"));
+    }
+
+    #[test]
+    fn placed_ships_and_progress_are_shown() {
+        let mut app = placing_app();
+        app.placement
+            .place(
+                "A1".parse().unwrap(),
+                battleship_core::Orientation::Horizontal,
+            )
+            .unwrap()
+            .unwrap();
+        app.placement.move_cursor(2, 0); // C1
+        let (symbol, color) = own_square_fg(&app, 0, 4);
+        assert_eq!(
+            (symbol.as_str(), color),
+            (board::SHIP, Color::White),
+            "placed PA"
+        );
+        let (_, color) = own_square_fg(&app, 2, 0);
+        assert_eq!(color, Color::Green, "EN preview at C1");
+        let text = screen(&app);
+        assert!(text.contains("1/6 navios"), "{text}");
+        assert!(text.contains("setas movem · R gira"), "{text}");
+        assert!(
+            text.contains("Posicione o encouraçado (EN, 4 casas)"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn complete_fleet_asks_for_confirmation() {
+        let mut app = placing_app();
+        for row in 0..6 {
+            let start = battleship_core::Coord::new(row, 0).unwrap();
+            app.placement
+                .place(start, battleship_core::Orientation::Horizontal)
+                .unwrap()
+                .unwrap();
+        }
+        let text = screen(&app);
+        assert!(text.contains("Frota completa: Enter confirma"), "{text}");
+        assert!(text.contains("6/6 navios"), "{text}");
     }
 }

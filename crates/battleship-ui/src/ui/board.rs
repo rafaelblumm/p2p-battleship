@@ -15,6 +15,8 @@ use battleship_core::{
     BOARD_SIZE, Coord, OwnBoardView, OwnCell, Ship, TargetBoardView, TargetCell,
 };
 use ratatui::style::{Color, Modifier, Style};
+
+use super::placement::Preview;
 use ratatui::text::{Line, Span};
 
 /// Width of a drawn board: the row label plus ten 3-column squares.
@@ -30,6 +32,8 @@ pub const SUNK: &str = "▓";
 pub const PENDING: &str = "?";
 pub const MISMATCH: &str = "!";
 
+/// Legend for the own board while placing the fleet.
+pub const PLACEMENT_LEGEND: &str = " setas movem · R gira · ⌫ desfaz ";
 /// Legend for the own board (shown in its bottom border).
 pub const OWN_LEGEND: &str = " ■ navio ✕ atingido ▓ afundado ○ água ";
 /// Legend for the target board.
@@ -67,6 +71,26 @@ pub fn own_lines(view: Option<&OwnBoardView>) -> Vec<Line<'static>> {
             OwnCell::Sunk(_) => (SUNK.into(), sunk()),
         },
     )
+}
+
+/// My board while placing: the ships placed so far and the next one at the
+/// cursor, green where it may go and red where it may not.
+pub fn placement_lines(placed: &[Ship], preview: Option<&Preview>) -> Vec<Line<'static>> {
+    let preview_style = match preview.map(|p| p.result.is_ok()) {
+        Some(true) => Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD),
+        _ => Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+    };
+    grid(|coord| {
+        if preview.is_some_and(|p| p.cells.contains(&coord)) {
+            (SHIP.into(), preview_style)
+        } else if placed.iter().any(|s| s.covers(coord)) {
+            (SHIP.into(), Style::default().fg(Color::White))
+        } else {
+            (WATER.into(), water())
+        }
+    })
 }
 
 /// Extra marks on the target board, beyond the answers already received.
@@ -251,7 +275,7 @@ mod tests {
     #[test]
     fn legends_fit_inside_a_pane() {
         // Half of an 80-column terminal, minus the borders.
-        for legend in [OWN_LEGEND, TARGET_LEGEND, REVEALED_LEGEND] {
+        for legend in [OWN_LEGEND, TARGET_LEGEND, REVEALED_LEGEND, PLACEMENT_LEGEND] {
             assert!(legend.chars().count() <= 38, "{legend}");
         }
     }
