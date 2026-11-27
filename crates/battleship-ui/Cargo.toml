@@ -6,6 +6,8 @@ edition.workspace = true
 [dependencies]
 battleship-core.workspace = true
 battleship-net.workspace = true
+chrono.workspace = true
 clap.workspace = true
 log.workspace = true
+ratatui.workspace = true
 serde.workspace = true

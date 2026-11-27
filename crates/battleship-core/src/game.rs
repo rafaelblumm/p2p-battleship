@@ -159,7 +159,50 @@ pub enum UiEvent {
     /// Empty means it played fair.
     Verified(Vec<Discrepancy>),
     /// The game is over and the connection is closing.
-    Closed { reason: String },
+    Closed { reason: CloseReason },
+}
+
+/// Why the game ended. The UI words it for the player; `Display` is the
+/// English text used in the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseReason {
+    /// The game was played to the end.
+    Finished(GameOutcome),
+    /// The player quit.
+    PlayerQuit,
+    /// The peer said `TCHAU` during the game.
+    PeerLeft,
+    /// The peer said `TCHAU` after the end but before revealing its fleet.
+    PeerLeftWithoutFrota,
+    /// The connection dropped before the game started (nothing to resume).
+    ConnectionLostBeforeStart,
+    /// The connection dropped mid-game and was not restored in time.
+    ReconnectFailed,
+    /// The peer's `OLA` named another protocol version.
+    VersionMismatch { version: u32 },
+}
+
+impl fmt::Display for CloseReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CloseReason::Finished(GameOutcome::Won) => f.write_str("game over: you won"),
+            CloseReason::Finished(GameOutcome::Lost) => f.write_str("game over: you lost"),
+            CloseReason::PlayerQuit => f.write_str("you left the game"),
+            CloseReason::PeerLeft => f.write_str("the opponent left the game"),
+            CloseReason::PeerLeftWithoutFrota => {
+                f.write_str("the opponent left without revealing its fleet")
+            }
+            CloseReason::ConnectionLostBeforeStart => {
+                f.write_str("connection lost before the game started")
+            }
+            CloseReason::ReconnectFailed => {
+                f.write_str("the connection could not be restored; game abandoned")
+            }
+            CloseReason::VersionMismatch { version } => {
+                write!(f, "the opponent uses protocol version {version}")
+            }
+        }
+    }
 }
 
 /// Who won.
@@ -240,6 +283,8 @@ pub struct GameView {
     pub outcome: Option<GameOutcome>,
     /// The check of the peer's `FROTA`, once it arrived.
     pub verification: Option<Vec<Discrepancy>>,
+    /// The peer's fleet as revealed in its `FROTA`, once it arrived.
+    pub peer_fleet: Option<Vec<Ship>>,
     /// While `Pausado`: the phase the game resumes in.
     pub paused_from: Option<Phase>,
 }
@@ -268,6 +313,7 @@ pub struct Game {
     answered: BTreeMap<u32, (Coord, ShotResult)>,
     outcome: Option<GameOutcome>,
     verification: Option<Vec<Discrepancy>>,
+    peer_fleet: Option<Vec<Ship>>,
     /// While `Pausado`: the phase to return to.
     paused_from: Option<Phase>,
     /// My `RETOMAR` for the current reconnection has been sent.
@@ -295,6 +341,7 @@ impl Game {
             answered: BTreeMap::new(),
             outcome: None,
             verification: None,
+            peer_fleet: None,
             paused_from: None,
             retomar_sent: false,
             early_frota: None,
@@ -318,6 +365,7 @@ impl Game {
             pending_shot: self.pending.map(|(_, coord)| coord),
             outcome: self.outcome,
             verification: self.verification.clone(),
+            peer_fleet: self.peer_fleet.clone(),
             paused_from: self.paused_from,
         }
     }
@@ -344,14 +392,14 @@ impl Game {
             Input::ResultTimeout(seq) => self.on_result_timeout(seq, &mut out),
             Input::Quit => {
                 out.push(log(LogLevel::Info, "player quit".into()));
-                self.close(true, "you left the game", &mut out);
+                self.close(true, CloseReason::PlayerQuit, &mut out);
             }
             Input::ConnectionLost if self.before_game() => {
                 out.push(log(
                     LogLevel::Warn,
                     format!("connection lost in {}", self.phase),
                 ));
-                self.close(false, "connection lost before the game started", &mut out);
+                self.close(false, CloseReason::ConnectionLostBeforeStart, &mut out);
             }
             Input::ConnectionLost if self.in_game() => self.pause(&mut out),
             Input::Reconnected if self.phase == Phase::Pausado => self.on_reconnected(&mut out),
@@ -360,11 +408,7 @@ impl Game {
                     LogLevel::Warn,
                     "could not reconnect in time, abandoning the game".into(),
                 ));
-                self.close(
-                    false,
-                    "the connection could not be restored; game abandoned",
-                    &mut out,
-                );
+                self.close(false, CloseReason::ReconnectFailed, &mut out);
             }
             other => out.push(log(
                 LogLevel::Debug,
@@ -405,9 +449,9 @@ impl Game {
             (phase, Message::Tchau) => {
                 out.push(log(LogLevel::Info, format!("peer said TCHAU in {phase}")));
                 let reason = if phase == Phase::Fim {
-                    "the opponent left without revealing its fleet"
+                    CloseReason::PeerLeftWithoutFrota
                 } else {
-                    "the opponent left the game"
+                    CloseReason::PeerLeft
                 };
                 self.close(false, reason, out);
             }
@@ -466,8 +510,7 @@ impl Game {
                 ),
             ));
             out.push(Output::Send(Message::Erro(ErrorReason::Versao)));
-            let reason = format!("the opponent uses protocol version {version}");
-            self.close(true, &reason, out);
+            self.close(true, CloseReason::VersionMismatch { version }, out);
             return;
         }
         out.push(log(LogLevel::Info, format!("peer is {nickname:?}")));
@@ -782,12 +825,10 @@ impl Game {
             out.push(log(LogLevel::Warn, format!("FROTA check: {d}")));
         }
         self.verification = Some(found.clone());
+        self.peer_fleet = Some(ships);
         out.push(Output::Ui(UiEvent::Verified(found)));
-        let reason = match self.outcome {
-            Some(GameOutcome::Won) => "game over: you won",
-            _ => "game over: you lost",
-        };
-        self.close(true, reason, out);
+        let outcome = self.outcome.expect("Fim has an outcome");
+        self.close(true, CloseReason::Finished(outcome), out);
     }
 
     fn on_result_timeout(&mut self, seq: u32, out: &mut Vec<Output>) {
@@ -835,7 +876,7 @@ impl Game {
     }
 
     /// Ends the game: optionally says `TCHAU`, then closes.
-    fn close(&mut self, say_tchau: bool, reason: &str, out: &mut Vec<Output>) {
+    fn close(&mut self, say_tchau: bool, reason: CloseReason, out: &mut Vec<Output>) {
         if let Some((seq, _)) = self.pending {
             out.push(Output::CancelTimer(seq));
         }
@@ -843,9 +884,8 @@ impl Game {
             out.push(Output::Send(Message::Tchau));
         }
         out.push(Output::Close);
-        out.push(Output::Ui(UiEvent::Closed {
-            reason: reason.to_owned(),
-        }));
+        out.push(log(LogLevel::Info, format!("game closed: {reason}")));
+        out.push(Output::Ui(UiEvent::Closed { reason }));
         self.phase = Phase::Encerrado;
     }
 }
@@ -1529,9 +1569,12 @@ mod tests {
         assert!(tchau < out.iter().position(|o| *o == Output::Close));
         assert_eq!(game.phase(), Phase::Encerrado);
         assert_eq!(game.view().verification, Some(found));
-        assert!(
-            matches!(ui(&out).last(), Some(UiEvent::Closed { reason }) if reason.contains("won"))
-        );
+        assert!(matches!(
+            ui(&out).last(),
+            Some(UiEvent::Closed {
+                reason: CloseReason::Finished(GameOutcome::Won)
+            })
+        ));
     }
 
     #[test]
@@ -1575,9 +1618,12 @@ mod tests {
         let out = game.handle(recv("TCHAU"));
         assert!(sent(&out).is_empty(), "no TCHAU back");
         assert!(closes(&out));
-        assert!(
-            matches!(ui(&out).last(), Some(UiEvent::Closed { reason }) if reason.contains("without revealing"))
-        );
+        assert!(matches!(
+            ui(&out).last(),
+            Some(UiEvent::Closed {
+                reason: CloseReason::PeerLeftWithoutFrota
+            })
+        ));
         assert_eq!(game.phase(), Phase::Encerrado);
         assert_eq!(game.view().verification, None);
     }
@@ -2208,9 +2254,21 @@ mod tests {
         let out = game.handle(Input::ReconnectFailed);
         assert!(sent(&out).is_empty(), "nobody to say TCHAU to");
         assert!(closes(&out));
-        assert!(
-            matches!(ui(&out).last(), Some(UiEvent::Closed { reason }) if reason.contains("abandoned"))
-        );
+        assert!(matches!(
+            ui(&out).last(),
+            Some(UiEvent::Closed {
+                reason: CloseReason::ReconnectFailed
+            })
+        ));
         assert_eq!(game.phase(), Phase::Encerrado);
+    }
+
+    #[test]
+    fn the_view_keeps_the_revealed_fleet() {
+        let mut game = host_that_won();
+        assert_eq!(game.view().peer_fleet, None);
+        game.handle(recv("FROTA DE:B7:H"));
+        let revealed: Ship = "DE:B7:H".parse().unwrap();
+        assert_eq!(game.view().peer_fleet, Some(vec![revealed]));
     }
 }

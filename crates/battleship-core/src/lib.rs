@@ -13,7 +13,7 @@ pub use board::{
 };
 pub use coord::{BOARD_SIZE, Coord, CoordError};
 pub use fleet::{Fleet, FleetBuilder, FleetError, Orientation, PlacementError, Ship, ShipKind};
-pub use game::{
+pub use game::{CloseReason, 
     Game, GameOutcome, GameView, Input, LogLevel, MAX_RESENDS, Output, Phase, ShotRejection,
     UiEvent,
 };
