@@ -20,6 +20,10 @@ Projeto de batalha naval P2P para a disciplina
   - [4. Troca de tiros](#4-troca-de-tiros)
   - [5. Finalização](#5-finalização)
 
+### Demais artefatos
+
+- [Relatório de execução](RELATORIO_EXECUCAO.md)
+
 ## Estrutura do repositório
 
 O repositório possui três projetos, seguindo o padrão mono-repo:
