@@ -1,0 +1,536 @@
+2026-12-02 19:23:56.525 INFO  [battleship_net::logging] ---- session start: role=guest, log=battleship-guest.log ----
+2026-12-02 19:23:56.525 INFO  [battleship_ui::ui::menu] menu: chose guest, log at battleship-guest.log
+2026-12-02 19:26:05.326 INFO  [battleship_net::connection] connected to 10.209.17.193:5000
+2026-12-02 19:26:05.369 INFO  [battleship_ui::ui] menu: connected to 10.209.17.193:5000 as guest
+2026-12-02 19:26:05.369 INFO  [battleship_net::session] session: connection #1 to 10.209.17.193:5000 attached
+2026-12-02 19:26:05.370 DEBUG [game] input: Connected
+2026-12-02 19:26:05.370 INFO  [wire] SEND OLA 1 Rafael
+2026-12-02 19:26:17.118 DEBUG [game] input: Quit
+2026-12-02 19:26:17.118 INFO  [game] player quit
+2026-12-02 19:26:17.118 INFO  [wire] SEND TCHAU
+2026-12-02 19:26:17.118 INFO  [game] game closed: you left the game
+2026-12-02 19:26:17.820 INFO  [battleship_net::reader] reader stopped: connection closed by peer
+2026-12-02 19:26:17.820 INFO  [battleship_net::session] session: ended
+2026-12-02 19:26:17.833 INFO  [battleship_ui] ui closed: você saiu do jogo
+2026-12-02 19:26:37.756 INFO  [battleship_net::logging] ---- session start: role=guest, log=battleship-guest.log ----
+2026-12-02 19:26:37.756 INFO  [battleship_ui::ui::menu] menu: chose guest, log at battleship-guest.log
+2026-12-02 19:26:38.172 INFO  [battleship_net::connection] connected to 10.209.17.193:8080
+2026-12-02 19:26:38.213 INFO  [battleship_ui::ui] menu: connected to 10.209.17.193:8080 as guest
+2026-12-02 19:26:38.213 INFO  [battleship_net::session] session: connection #1 to 10.209.17.193:8080 attached
+2026-12-02 19:26:38.213 INFO  [wire] RECV OLA 1 Camila
+2026-12-02 19:26:38.213 DEBUG [game] input: Connected
+2026-12-02 19:26:38.214 INFO  [wire] SEND OLA 1 Rafael
+2026-12-02 19:26:38.214 DEBUG [game] input: Received(Ola { version: 1, nickname: "Camila" })
+2026-12-02 19:26:38.214 INFO  [game] peer is "Camila"
+2026-12-02 19:26:43.605 INFO  [wire] RECV PRONTO
+2026-12-02 19:26:43.605 DEBUG [game] input: Received(Pronto)
+2026-12-02 19:26:43.605 INFO  [game] peer is ready
+2026-12-02 19:27:16.578 DEBUG [game] input: PlaceFleet(Fleet { ships: [Ship { kind: PA, start: Coord { row: 0, col: 0 }, orientation: Horizontal }, Ship { kind: EN, start: Coord { row: 2, col: 7 }, orientation: Vertical }, Ship { kind: CR, start: Coord { row: 5, col: 4 }, orientation: Vertical }, Ship { kind: CR, start: Coord { row: 3, col: 0 }, orientation: Horizontal }, Ship { kind: DE, start: Coord { row: 3, col: 3 }, orientation: Horizontal }, Ship { kind: DE, start: Coord { row: 3, col: 5 }, orientation: Horizontal }] })
+2026-12-02 19:27:16.578 INFO  [game] fleet placed
+2026-12-02 19:27:16.578 INFO  [wire] SEND PRONTO
+2026-12-02 19:27:16.578 INFO  [game] game started in VezDoOutro
+2026-12-02 19:27:35.643 INFO  [wire] RECV TIRO 1 B4
+2026-12-02 19:27:35.643 DEBUG [game] input: Received(Tiro { seq: 1, coord: Coord { row: 1, col: 3 } })
+2026-12-02 19:27:35.643 INFO  [game] peer shot 1 at B4: AGUA
+2026-12-02 19:27:35.644 INFO  [wire] SEND RESULTADO 1 AGUA
+2026-12-02 19:27:38.388 DEBUG [game] input: Shoot(Coord { row: 2, col: 4 })
+2026-12-02 19:27:38.388 INFO  [wire] SEND TIRO 1 C5
+2026-12-02 19:27:38.388 DEBUG [timer] arming result timer for seq 1
+2026-12-02 19:27:38.621 INFO  [wire] RECV RESULTADO 1 ACERTOU
+2026-12-02 19:27:38.621 DEBUG [game] input: Received(Resultado { seq: 1, result: Acertou })
+2026-12-02 19:27:38.622 DEBUG [timer] cancelled result timer for seq 1
+2026-12-02 19:27:38.622 INFO  [game] shot 1 at C5: ACERTOU
+2026-12-02 19:27:45.370 INFO  [wire] RECV TIRO 2 C5
+2026-12-02 19:27:45.371 DEBUG [game] input: Received(Tiro { seq: 2, coord: Coord { row: 2, col: 4 } })
+2026-12-02 19:27:45.371 INFO  [game] peer shot 2 at C5: AGUA
+2026-12-02 19:27:45.371 INFO  [wire] SEND RESULTADO 2 AGUA
+2026-12-02 19:27:52.581 DEBUG [game] input: Shoot(Coord { row: 2, col: 5 })
+2026-12-02 19:27:52.581 INFO  [wire] SEND TIRO 2 C6
+2026-12-02 19:27:52.581 DEBUG [timer] arming result timer for seq 2
+2026-12-02 19:27:52.871 INFO  [wire] RECV RESULTADO 2 ACERTOU
+2026-12-02 19:27:52.871 DEBUG [game] input: Received(Resultado { seq: 2, result: Acertou })
+2026-12-02 19:27:52.871 DEBUG [timer] cancelled result timer for seq 2
+2026-12-02 19:27:52.871 INFO  [game] shot 2 at C6: ACERTOU
+2026-12-02 19:28:00.220 INFO  [wire] RECV TIRO 3 A4
+2026-12-02 19:28:00.220 DEBUG [game] input: Received(Tiro { seq: 3, coord: Coord { row: 0, col: 3 } })
+2026-12-02 19:28:00.220 INFO  [game] peer shot 3 at A4: ACERTOU
+2026-12-02 19:28:00.220 INFO  [wire] SEND RESULTADO 3 ACERTOU
+2026-12-02 19:28:01.228 DEBUG [game] input: Shoot(Coord { row: 2, col: 3 })
+2026-12-02 19:28:01.228 INFO  [wire] SEND TIRO 3 C4
+2026-12-02 19:28:01.228 DEBUG [timer] arming result timer for seq 3
+2026-12-02 19:28:01.451 INFO  [wire] RECV RESULTADO 3 AFUNDOU CR
+2026-12-02 19:28:01.451 DEBUG [game] input: Received(Resultado { seq: 3, result: Afundou { ship: CR, fim: false } })
+2026-12-02 19:28:01.451 DEBUG [timer] cancelled result timer for seq 3
+2026-12-02 19:28:01.451 INFO  [game] shot 3 at C4: AFUNDOU CR
+2026-12-02 19:28:07.593 INFO  [wire] RECV TIRO 4 A3
+2026-12-02 19:28:07.593 DEBUG [game] input: Received(Tiro { seq: 4, coord: Coord { row: 0, col: 2 } })
+2026-12-02 19:28:07.593 INFO  [game] peer shot 4 at A3: ACERTOU
+2026-12-02 19:28:07.593 INFO  [wire] SEND RESULTADO 4 ACERTOU
+2026-12-02 19:28:09.088 DEBUG [game] input: Shoot(Coord { row: 1, col: 5 })
+2026-12-02 19:28:09.088 INFO  [wire] SEND TIRO 4 B6
+2026-12-02 19:28:09.088 DEBUG [timer] arming result timer for seq 4
+2026-12-02 19:28:09.696 INFO  [wire] RECV RESULTADO 4 AGUA
+2026-12-02 19:28:09.696 DEBUG [game] input: Received(Resultado { seq: 4, result: Agua })
+2026-12-02 19:28:09.696 DEBUG [timer] cancelled result timer for seq 4
+2026-12-02 19:28:09.696 INFO  [game] shot 4 at B6: AGUA
+2026-12-02 19:28:12.923 INFO  [wire] RECV TIRO 5 A2
+2026-12-02 19:28:12.923 DEBUG [game] input: Received(Tiro { seq: 5, coord: Coord { row: 0, col: 1 } })
+2026-12-02 19:28:12.923 INFO  [game] peer shot 5 at A2: ACERTOU
+2026-12-02 19:28:12.923 INFO  [wire] SEND RESULTADO 5 ACERTOU
+2026-12-02 19:28:15.544 DEBUG [game] input: Shoot(Coord { row: 3, col: 6 })
+2026-12-02 19:28:15.544 INFO  [wire] SEND TIRO 5 D7
+2026-12-02 19:28:15.544 DEBUG [timer] arming result timer for seq 5
+2026-12-02 19:28:15.730 INFO  [wire] RECV RESULTADO 5 ACERTOU
+2026-12-02 19:28:15.730 DEBUG [game] input: Received(Resultado { seq: 5, result: Acertou })
+2026-12-02 19:28:15.730 DEBUG [timer] cancelled result timer for seq 5
+2026-12-02 19:28:15.730 INFO  [game] shot 5 at D7: ACERTOU
+2026-12-02 19:28:18.447 INFO  [wire] RECV TIRO 6 A1
+2026-12-02 19:28:18.448 DEBUG [game] input: Received(Tiro { seq: 6, coord: Coord { row: 0, col: 0 } })
+2026-12-02 19:28:18.448 INFO  [game] peer shot 6 at A1: ACERTOU
+2026-12-02 19:28:18.448 INFO  [wire] SEND RESULTADO 6 ACERTOU
+2026-12-02 19:28:19.620 DEBUG [game] input: Shoot(Coord { row: 2, col: 7 })
+2026-12-02 19:28:19.621 INFO  [wire] SEND TIRO 6 C8
+2026-12-02 19:28:19.621 DEBUG [timer] arming result timer for seq 6
+2026-12-02 19:28:19.881 INFO  [wire] RECV RESULTADO 6 AGUA
+2026-12-02 19:28:19.881 DEBUG [game] input: Received(Resultado { seq: 6, result: Agua })
+2026-12-02 19:28:19.881 DEBUG [timer] cancelled result timer for seq 6
+2026-12-02 19:28:19.881 INFO  [game] shot 6 at C8: AGUA
+2026-12-02 19:28:23.478 INFO  [wire] RECV TIRO 7 A5
+2026-12-02 19:28:23.479 DEBUG [game] input: Received(Tiro { seq: 7, coord: Coord { row: 0, col: 4 } })
+2026-12-02 19:28:23.479 INFO  [game] peer shot 7 at A5: AFUNDOU PA
+2026-12-02 19:28:23.479 INFO  [wire] SEND RESULTADO 7 AFUNDOU PA
+2026-12-02 19:28:24.900 DEBUG [game] input: Shoot(Coord { row: 4, col: 6 })
+2026-12-02 19:28:24.900 INFO  [wire] SEND TIRO 7 E7
+2026-12-02 19:28:24.900 DEBUG [timer] arming result timer for seq 7
+2026-12-02 19:28:25.193 INFO  [wire] RECV RESULTADO 7 ACERTOU
+2026-12-02 19:28:25.193 DEBUG [game] input: Received(Resultado { seq: 7, result: Acertou })
+2026-12-02 19:28:25.193 DEBUG [timer] cancelled result timer for seq 7
+2026-12-02 19:28:25.193 INFO  [game] shot 7 at E7: ACERTOU
+2026-12-02 19:28:30.940 INFO  [wire] RECV TIRO 8 D8
+2026-12-02 19:28:30.941 DEBUG [game] input: Received(Tiro { seq: 8, coord: Coord { row: 3, col: 7 } })
+2026-12-02 19:28:30.941 INFO  [game] peer shot 8 at D8: ACERTOU
+2026-12-02 19:28:30.941 INFO  [wire] SEND RESULTADO 8 ACERTOU
+2026-12-02 19:28:32.516 DEBUG [game] input: Shoot(Coord { row: 5, col: 6 })
+2026-12-02 19:28:32.517 INFO  [wire] SEND TIRO 8 F7
+2026-12-02 19:28:32.517 DEBUG [timer] arming result timer for seq 8
+2026-12-02 19:28:32.784 INFO  [wire] RECV RESULTADO 8 AFUNDOU CR
+2026-12-02 19:28:32.784 DEBUG [game] input: Received(Resultado { seq: 8, result: Afundou { ship: CR, fim: false } })
+2026-12-02 19:28:32.784 DEBUG [timer] cancelled result timer for seq 8
+2026-12-02 19:28:32.784 INFO  [game] shot 8 at F7: AFUNDOU CR
+2026-12-02 19:28:37.289 INFO  [wire] RECV TIRO 9 E8
+2026-12-02 19:28:37.289 DEBUG [game] input: Received(Tiro { seq: 9, coord: Coord { row: 4, col: 7 } })
+2026-12-02 19:28:37.289 INFO  [game] peer shot 9 at E8: ACERTOU
+2026-12-02 19:28:37.289 INFO  [wire] SEND RESULTADO 9 ACERTOU
+2026-12-02 19:28:41.357 DEBUG [game] input: Shoot(Coord { row: 4, col: 4 })
+2026-12-02 19:28:41.357 INFO  [wire] SEND TIRO 9 E5
+2026-12-02 19:28:41.357 DEBUG [timer] arming result timer for seq 9
+2026-12-02 19:28:41.651 INFO  [wire] RECV RESULTADO 9 ACERTOU
+2026-12-02 19:28:41.652 DEBUG [game] input: Received(Resultado { seq: 9, result: Acertou })
+2026-12-02 19:28:41.652 DEBUG [timer] cancelled result timer for seq 9
+2026-12-02 19:28:41.652 INFO  [game] shot 9 at E5: ACERTOU
+2026-12-02 19:28:46.301 INFO  [wire] RECV TIRO 10 F8
+2026-12-02 19:28:46.301 DEBUG [game] input: Received(Tiro { seq: 10, coord: Coord { row: 5, col: 7 } })
+2026-12-02 19:28:46.301 INFO  [game] peer shot 10 at F8: ACERTOU
+2026-12-02 19:28:46.302 INFO  [wire] SEND RESULTADO 10 ACERTOU
+2026-12-02 19:28:48.349 DEBUG [game] input: Shoot(Coord { row: 4, col: 3 })
+2026-12-02 19:28:48.349 INFO  [wire] SEND TIRO 10 E4
+2026-12-02 19:28:48.349 DEBUG [timer] arming result timer for seq 10
+2026-12-02 19:28:48.758 INFO  [wire] RECV RESULTADO 10 AGUA
+2026-12-02 19:28:48.758 DEBUG [game] input: Received(Resultado { seq: 10, result: Agua })
+2026-12-02 19:28:48.758 DEBUG [timer] cancelled result timer for seq 10
+2026-12-02 19:28:48.758 INFO  [game] shot 10 at E4: AGUA
+2026-12-02 19:28:53.362 INFO  [wire] RECV TIRO 11 G8
+2026-12-02 19:28:53.363 DEBUG [game] input: Received(Tiro { seq: 11, coord: Coord { row: 6, col: 7 } })
+2026-12-02 19:28:53.363 INFO  [game] peer shot 11 at G8: AGUA
+2026-12-02 19:28:53.363 INFO  [wire] SEND RESULTADO 11 AGUA
+2026-12-02 19:28:55.313 DEBUG [game] input: Shoot(Coord { row: 5, col: 4 })
+2026-12-02 19:28:55.313 INFO  [wire] SEND TIRO 11 F5
+2026-12-02 19:28:55.313 DEBUG [timer] arming result timer for seq 11
+2026-12-02 19:28:55.525 INFO  [wire] RECV RESULTADO 11 ACERTOU
+2026-12-02 19:28:55.525 DEBUG [game] input: Received(Resultado { seq: 11, result: Acertou })
+2026-12-02 19:28:55.525 DEBUG [timer] cancelled result timer for seq 11
+2026-12-02 19:28:55.525 INFO  [game] shot 11 at F5: ACERTOU
+2026-12-02 19:29:01.455 INFO  [wire] RECV TIRO 12 C8
+2026-12-02 19:29:01.455 DEBUG [game] input: Received(Tiro { seq: 12, coord: Coord { row: 2, col: 7 } })
+2026-12-02 19:29:01.455 INFO  [game] peer shot 12 at C8: AFUNDOU EN
+2026-12-02 19:29:01.455 INFO  [wire] SEND RESULTADO 12 AFUNDOU EN
+2026-12-02 19:29:03.665 DEBUG [game] input: Shoot(Coord { row: 6, col: 4 })
+2026-12-02 19:29:03.665 INFO  [wire] SEND TIRO 12 G5
+2026-12-02 19:29:03.665 DEBUG [timer] arming result timer for seq 12
+2026-12-02 19:29:03.913 INFO  [wire] RECV RESULTADO 12 ACERTOU
+2026-12-02 19:29:03.913 DEBUG [game] input: Received(Resultado { seq: 12, result: Acertou })
+2026-12-02 19:29:03.914 DEBUG [timer] cancelled result timer for seq 12
+2026-12-02 19:29:03.914 INFO  [game] shot 12 at G5: ACERTOU
+2026-12-02 19:29:09.204 INFO  [wire] RECV TIRO 13 F6
+2026-12-02 19:29:09.204 DEBUG [game] input: Received(Tiro { seq: 13, coord: Coord { row: 5, col: 5 } })
+2026-12-02 19:29:09.205 INFO  [game] peer shot 13 at F6: AGUA
+2026-12-02 19:29:09.205 INFO  [wire] SEND RESULTADO 13 AGUA
+2026-12-02 19:29:10.705 DEBUG [game] input: Shoot(Coord { row: 7, col: 4 })
+2026-12-02 19:29:10.705 INFO  [wire] SEND TIRO 13 H5
+2026-12-02 19:29:10.705 DEBUG [timer] arming result timer for seq 13
+2026-12-02 19:29:10.880 INFO  [wire] RECV RESULTADO 13 ACERTOU
+2026-12-02 19:29:10.880 DEBUG [game] input: Received(Resultado { seq: 13, result: Acertou })
+2026-12-02 19:29:10.880 DEBUG [timer] cancelled result timer for seq 13
+2026-12-02 19:29:10.880 INFO  [game] shot 13 at H5: ACERTOU
+2026-12-02 19:29:14.563 INFO  [wire] RECV TIRO 14 I9
+2026-12-02 19:29:14.563 DEBUG [game] input: Received(Tiro { seq: 14, coord: Coord { row: 8, col: 8 } })
+2026-12-02 19:29:14.563 INFO  [game] peer shot 14 at I9: AGUA
+2026-12-02 19:29:14.563 INFO  [wire] SEND RESULTADO 14 AGUA
+2026-12-02 19:29:16.042 DEBUG [game] input: Shoot(Coord { row: 8, col: 4 })
+2026-12-02 19:29:16.042 INFO  [wire] SEND TIRO 14 I5
+2026-12-02 19:29:16.042 DEBUG [timer] arming result timer for seq 14
+2026-12-02 19:29:16.407 INFO  [wire] RECV RESULTADO 14 AFUNDOU PA
+2026-12-02 19:29:16.407 DEBUG [game] input: Received(Resultado { seq: 14, result: Afundou { ship: PA, fim: false } })
+2026-12-02 19:29:16.407 DEBUG [timer] cancelled result timer for seq 14
+2026-12-02 19:29:16.407 INFO  [game] shot 14 at I5: AFUNDOU PA
+2026-12-02 19:29:19.478 INFO  [wire] RECV TIRO 15 J10
+2026-12-02 19:29:19.478 DEBUG [game] input: Received(Tiro { seq: 15, coord: Coord { row: 9, col: 9 } })
+2026-12-02 19:29:19.478 INFO  [game] peer shot 15 at J10: AGUA
+2026-12-02 19:29:19.479 INFO  [wire] SEND RESULTADO 15 AGUA
+2026-12-02 19:29:22.137 DEBUG [game] input: Shoot(Coord { row: 5, col: 2 })
+2026-12-02 19:29:22.137 INFO  [wire] SEND TIRO 15 F3
+2026-12-02 19:29:22.137 DEBUG [timer] arming result timer for seq 15
+2026-12-02 19:29:22.562 INFO  [wire] RECV RESULTADO 15 AGUA
+2026-12-02 19:29:22.562 DEBUG [game] input: Received(Resultado { seq: 15, result: Agua })
+2026-12-02 19:29:22.562 DEBUG [timer] cancelled result timer for seq 15
+2026-12-02 19:29:22.562 INFO  [game] shot 15 at F3: AGUA
+2026-12-02 19:29:27.573 INFO  [wire] RECV TIRO 16 C10
+2026-12-02 19:29:27.574 DEBUG [game] input: Received(Tiro { seq: 16, coord: Coord { row: 2, col: 9 } })
+2026-12-02 19:29:27.574 INFO  [game] peer shot 16 at C10: AGUA
+2026-12-02 19:29:27.574 INFO  [wire] SEND RESULTADO 16 AGUA
+2026-12-02 19:29:28.773 DEBUG [game] input: Shoot(Coord { row: 6, col: 1 })
+2026-12-02 19:29:28.774 INFO  [wire] SEND TIRO 16 G2
+2026-12-02 19:29:28.774 DEBUG [timer] arming result timer for seq 16
+2026-12-02 19:29:29.104 INFO  [wire] RECV RESULTADO 16 AGUA
+2026-12-02 19:29:29.104 DEBUG [game] input: Received(Resultado { seq: 16, result: Agua })
+2026-12-02 19:29:29.105 DEBUG [timer] cancelled result timer for seq 16
+2026-12-02 19:29:29.105 INFO  [game] shot 16 at G2: AGUA
+2026-12-02 19:29:35.657 INFO  [wire] RECV TIRO 17 I2
+2026-12-02 19:29:35.657 DEBUG [game] input: Received(Tiro { seq: 17, coord: Coord { row: 8, col: 1 } })
+2026-12-02 19:29:35.657 INFO  [game] peer shot 17 at I2: AGUA
+2026-12-02 19:29:35.657 INFO  [wire] SEND RESULTADO 17 AGUA
+2026-12-02 19:29:36.929 DEBUG [game] input: Shoot(Coord { row: 7, col: 0 })
+2026-12-02 19:29:36.930 INFO  [wire] SEND TIRO 17 H1
+2026-12-02 19:29:36.930 DEBUG [timer] arming result timer for seq 17
+2026-12-02 19:29:37.296 INFO  [wire] RECV RESULTADO 17 AGUA
+2026-12-02 19:29:37.296 DEBUG [game] input: Received(Resultado { seq: 17, result: Agua })
+2026-12-02 19:29:37.296 DEBUG [timer] cancelled result timer for seq 17
+2026-12-02 19:29:37.296 INFO  [game] shot 17 at H1: AGUA
+2026-12-02 19:29:40.692 INFO  [wire] RECV TIRO 18 J2
+2026-12-02 19:29:40.692 DEBUG [game] input: Received(Tiro { seq: 18, coord: Coord { row: 9, col: 1 } })
+2026-12-02 19:29:40.692 INFO  [game] peer shot 18 at J2: AGUA
+2026-12-02 19:29:40.692 INFO  [wire] SEND RESULTADO 18 AGUA
+2026-12-02 19:29:43.121 DEBUG [game] input: Shoot(Coord { row: 8, col: 1 })
+2026-12-02 19:29:43.121 INFO  [wire] SEND TIRO 18 I2
+2026-12-02 19:29:43.121 DEBUG [timer] arming result timer for seq 18
+2026-12-02 19:29:43.240 INFO  [wire] RECV RESULTADO 18 AGUA
+2026-12-02 19:29:43.240 DEBUG [game] input: Received(Resultado { seq: 18, result: Agua })
+2026-12-02 19:29:43.241 DEBUG [timer] cancelled result timer for seq 18
+2026-12-02 19:29:43.241 INFO  [game] shot 18 at I2: AGUA
+2026-12-02 19:29:45.775 INFO  [wire] RECV TIRO 19 D2
+2026-12-02 19:29:45.776 DEBUG [game] input: Received(Tiro { seq: 19, coord: Coord { row: 3, col: 1 } })
+2026-12-02 19:29:45.776 INFO  [game] peer shot 19 at D2: ACERTOU
+2026-12-02 19:29:45.776 INFO  [wire] SEND RESULTADO 19 ACERTOU
+2026-12-02 19:29:46.897 DEBUG [game] input: Shoot(Coord { row: 9, col: 2 })
+2026-12-02 19:29:46.897 INFO  [wire] SEND TIRO 19 J3
+2026-12-02 19:29:46.897 DEBUG [timer] arming result timer for seq 19
+2026-12-02 19:29:47.127 INFO  [wire] RECV RESULTADO 19 AGUA
+2026-12-02 19:29:47.127 DEBUG [game] input: Received(Resultado { seq: 19, result: Agua })
+2026-12-02 19:29:47.127 DEBUG [timer] cancelled result timer for seq 19
+2026-12-02 19:29:47.127 INFO  [game] shot 19 at J3: AGUA
+2026-12-02 19:29:49.379 INFO  [wire] RECV TIRO 20 E2
+2026-12-02 19:29:49.379 DEBUG [game] input: Received(Tiro { seq: 20, coord: Coord { row: 4, col: 1 } })
+2026-12-02 19:29:49.379 INFO  [game] peer shot 20 at E2: AGUA
+2026-12-02 19:29:49.379 INFO  [wire] SEND RESULTADO 20 AGUA
+2026-12-02 19:29:50.788 DEBUG [game] input: Shoot(Coord { row: 7, col: 2 })
+2026-12-02 19:29:50.789 INFO  [wire] SEND TIRO 20 H3
+2026-12-02 19:29:50.789 DEBUG [timer] arming result timer for seq 20
+2026-12-02 19:29:51.017 INFO  [wire] RECV RESULTADO 20 AGUA
+2026-12-02 19:29:51.017 DEBUG [game] input: Received(Resultado { seq: 20, result: Agua })
+2026-12-02 19:29:51.017 DEBUG [timer] cancelled result timer for seq 20
+2026-12-02 19:29:51.017 INFO  [game] shot 20 at H3: AGUA
+2026-12-02 19:29:52.768 INFO  [wire] RECV TIRO 21 D1
+2026-12-02 19:29:52.768 DEBUG [game] input: Received(Tiro { seq: 21, coord: Coord { row: 3, col: 0 } })
+2026-12-02 19:29:52.768 INFO  [game] peer shot 21 at D1: ACERTOU
+2026-12-02 19:29:52.768 INFO  [wire] SEND RESULTADO 21 ACERTOU
+2026-12-02 19:29:56.617 DEBUG [game] input: Shoot(Coord { row: 4, col: 1 })
+2026-12-02 19:29:56.617 INFO  [wire] SEND TIRO 21 E2
+2026-12-02 19:29:56.617 DEBUG [timer] arming result timer for seq 21
+2026-12-02 19:29:56.809 INFO  [wire] RECV RESULTADO 21 AGUA
+2026-12-02 19:29:56.809 DEBUG [game] input: Received(Resultado { seq: 21, result: Agua })
+2026-12-02 19:29:56.809 DEBUG [timer] cancelled result timer for seq 21
+2026-12-02 19:29:56.809 INFO  [game] shot 21 at E2: AGUA
+2026-12-02 19:29:59.311 INFO  [wire] RECV TIRO 22 D3
+2026-12-02 19:29:59.312 DEBUG [game] input: Received(Tiro { seq: 22, coord: Coord { row: 3, col: 2 } })
+2026-12-02 19:29:59.312 INFO  [game] peer shot 22 at D3: AFUNDOU CR
+2026-12-02 19:29:59.312 INFO  [wire] SEND RESULTADO 22 AFUNDOU CR
+2026-12-02 19:30:00.293 DEBUG [game] input: Shoot(Coord { row: 5, col: 0 })
+2026-12-02 19:30:00.293 INFO  [wire] SEND TIRO 22 F1
+2026-12-02 19:30:00.293 DEBUG [timer] arming result timer for seq 22
+2026-12-02 19:30:00.647 INFO  [wire] RECV RESULTADO 22 AGUA
+2026-12-02 19:30:00.647 DEBUG [game] input: Received(Resultado { seq: 22, result: Agua })
+2026-12-02 19:30:00.647 DEBUG [timer] cancelled result timer for seq 22
+2026-12-02 19:30:00.647 INFO  [game] shot 22 at F1: AGUA
+2026-12-02 19:30:04.944 INFO  [wire] RECV TIRO 23 E6
+2026-12-02 19:30:04.944 DEBUG [game] input: Received(Tiro { seq: 23, coord: Coord { row: 4, col: 5 } })
+2026-12-02 19:30:04.944 INFO  [game] peer shot 23 at E6: AGUA
+2026-12-02 19:30:04.944 INFO  [wire] SEND RESULTADO 23 AGUA
+2026-12-02 19:30:06.277 DEBUG [game] input: Shoot(Coord { row: 3, col: 0 })
+2026-12-02 19:30:06.277 INFO  [wire] SEND TIRO 23 D1
+2026-12-02 19:30:06.277 DEBUG [timer] arming result timer for seq 23
+2026-12-02 19:30:06.583 INFO  [wire] RECV RESULTADO 23 AGUA
+2026-12-02 19:30:06.583 DEBUG [game] input: Received(Resultado { seq: 23, result: Agua })
+2026-12-02 19:30:06.583 DEBUG [timer] cancelled result timer for seq 23
+2026-12-02 19:30:06.583 INFO  [game] shot 23 at D1: AGUA
+2026-12-02 19:30:10.362 INFO  [wire] RECV TIRO 24 F4
+2026-12-02 19:30:10.362 DEBUG [game] input: Received(Tiro { seq: 24, coord: Coord { row: 5, col: 3 } })
+2026-12-02 19:30:10.363 INFO  [game] peer shot 24 at F4: AGUA
+2026-12-02 19:30:10.363 INFO  [wire] SEND RESULTADO 24 AGUA
+2026-12-02 19:30:11.376 DEBUG [game] input: Shoot(Coord { row: 2, col: 1 })
+2026-12-02 19:30:11.377 INFO  [wire] SEND TIRO 24 C2
+2026-12-02 19:30:11.377 DEBUG [timer] arming result timer for seq 24
+2026-12-02 19:30:11.664 INFO  [wire] RECV RESULTADO 24 AGUA
+2026-12-02 19:30:11.664 DEBUG [game] input: Received(Resultado { seq: 24, result: Agua })
+2026-12-02 19:30:11.665 DEBUG [timer] cancelled result timer for seq 24
+2026-12-02 19:30:11.665 INFO  [game] shot 24 at C2: AGUA
+2026-12-02 19:30:14.774 INFO  [wire] RECV TIRO 25 G4
+2026-12-02 19:30:14.774 DEBUG [game] input: Received(Tiro { seq: 25, coord: Coord { row: 6, col: 3 } })
+2026-12-02 19:30:14.774 INFO  [game] peer shot 25 at G4: AGUA
+2026-12-02 19:30:14.774 INFO  [wire] SEND RESULTADO 25 AGUA
+2026-12-02 19:30:18.593 DEBUG [game] input: Shoot(Coord { row: 1, col: 2 })
+2026-12-02 19:30:18.593 INFO  [wire] SEND TIRO 25 B3
+2026-12-02 19:30:18.593 DEBUG [timer] arming result timer for seq 25
+2026-12-02 19:30:19.078 INFO  [wire] RECV RESULTADO 25 AGUA
+2026-12-02 19:30:19.078 DEBUG [game] input: Received(Resultado { seq: 25, result: Agua })
+2026-12-02 19:30:19.078 DEBUG [timer] cancelled result timer for seq 25
+2026-12-02 19:30:19.078 INFO  [game] shot 25 at B3: AGUA
+2026-12-02 19:30:22.558 INFO  [wire] RECV TIRO 26 I6
+2026-12-02 19:30:22.558 DEBUG [game] input: Received(Tiro { seq: 26, coord: Coord { row: 8, col: 5 } })
+2026-12-02 19:30:22.558 INFO  [game] peer shot 26 at I6: AGUA
+2026-12-02 19:30:22.558 INFO  [wire] SEND RESULTADO 26 AGUA
+2026-12-02 19:30:23.529 DEBUG [game] input: Shoot(Coord { row: 0, col: 1 })
+2026-12-02 19:30:23.530 INFO  [wire] SEND TIRO 26 A2
+2026-12-02 19:30:23.530 DEBUG [timer] arming result timer for seq 26
+2026-12-02 19:30:23.891 INFO  [wire] RECV RESULTADO 26 AGUA
+2026-12-02 19:30:23.892 DEBUG [game] input: Received(Resultado { seq: 26, result: Agua })
+2026-12-02 19:30:23.892 DEBUG [timer] cancelled result timer for seq 26
+2026-12-02 19:30:23.892 INFO  [game] shot 26 at A2: AGUA
+2026-12-02 19:30:29.726 INFO  [wire] RECV TIRO 27 H7
+2026-12-02 19:30:29.726 DEBUG [game] input: Received(Tiro { seq: 27, coord: Coord { row: 7, col: 6 } })
+2026-12-02 19:30:29.727 INFO  [game] peer shot 27 at H7: AGUA
+2026-12-02 19:30:29.727 INFO  [wire] SEND RESULTADO 27 AGUA
+2026-12-02 19:30:32.184 DEBUG [game] input: Shoot(Coord { row: 0, col: 4 })
+2026-12-02 19:30:32.185 INFO  [wire] SEND TIRO 27 A5
+2026-12-02 19:30:32.185 DEBUG [timer] arming result timer for seq 27
+2026-12-02 19:30:32.799 INFO  [wire] RECV RESULTADO 27 AGUA
+2026-12-02 19:30:32.799 DEBUG [game] input: Received(Resultado { seq: 27, result: Agua })
+2026-12-02 19:30:32.799 DEBUG [timer] cancelled result timer for seq 27
+2026-12-02 19:30:32.799 INFO  [game] shot 27 at A5: AGUA
+2026-12-02 19:30:37.879 INFO  [wire] RECV TIRO 28 A10
+2026-12-02 19:30:37.879 DEBUG [game] input: Received(Tiro { seq: 28, coord: Coord { row: 0, col: 9 } })
+2026-12-02 19:30:37.880 INFO  [game] peer shot 28 at A10: AGUA
+2026-12-02 19:30:37.880 INFO  [wire] SEND RESULTADO 28 AGUA
+2026-12-02 19:30:39.873 DEBUG [game] input: Shoot(Coord { row: 0, col: 6 })
+2026-12-02 19:30:39.873 INFO  [wire] SEND TIRO 28 A7
+2026-12-02 19:30:39.873 DEBUG [timer] arming result timer for seq 28
+2026-12-02 19:30:40.033 INFO  [wire] RECV RESULTADO 28 AGUA
+2026-12-02 19:30:40.034 DEBUG [game] input: Received(Resultado { seq: 28, result: Agua })
+2026-12-02 19:30:40.034 DEBUG [timer] cancelled result timer for seq 28
+2026-12-02 19:30:40.034 INFO  [game] shot 28 at A7: AGUA
+2026-12-02 19:30:42.420 INFO  [wire] RECV TIRO 29 B1
+2026-12-02 19:30:42.420 DEBUG [game] input: Received(Tiro { seq: 29, coord: Coord { row: 1, col: 0 } })
+2026-12-02 19:30:42.420 INFO  [game] peer shot 29 at B1: AGUA
+2026-12-02 19:30:42.420 INFO  [wire] SEND RESULTADO 29 AGUA
+2026-12-02 19:30:50.200 DEBUG [game] input: Shoot(Coord { row: 1, col: 7 })
+2026-12-02 19:30:50.201 INFO  [wire] SEND TIRO 29 B8
+2026-12-02 19:30:50.201 DEBUG [timer] arming result timer for seq 29
+2026-12-02 19:30:50.410 INFO  [wire] RECV RESULTADO 29 AGUA
+2026-12-02 19:30:50.410 DEBUG [game] input: Received(Resultado { seq: 29, result: Agua })
+2026-12-02 19:30:50.410 DEBUG [timer] cancelled result timer for seq 29
+2026-12-02 19:30:50.410 INFO  [game] shot 29 at B8: AGUA
+2026-12-02 19:30:53.478 INFO  [wire] RECV TIRO 30 C1
+2026-12-02 19:30:53.479 DEBUG [game] input: Received(Tiro { seq: 30, coord: Coord { row: 2, col: 0 } })
+2026-12-02 19:30:53.479 INFO  [game] peer shot 30 at C1: AGUA
+2026-12-02 19:30:53.479 INFO  [wire] SEND RESULTADO 30 AGUA
+2026-12-02 19:30:57.254 DEBUG [game] input: Shoot(Coord { row: 1, col: 8 })
+2026-12-02 19:30:57.254 INFO  [wire] SEND TIRO 30 B9
+2026-12-02 19:30:57.254 DEBUG [timer] arming result timer for seq 30
+2026-12-02 19:30:57.403 INFO  [wire] RECV RESULTADO 30 AGUA
+2026-12-02 19:30:57.403 DEBUG [game] input: Received(Resultado { seq: 30, result: Agua })
+2026-12-02 19:30:57.403 DEBUG [timer] cancelled result timer for seq 30
+2026-12-02 19:30:57.403 INFO  [game] shot 30 at B9: AGUA
+2026-12-02 19:31:01.469 INFO  [wire] RECV TIRO 31 A6
+2026-12-02 19:31:01.469 DEBUG [game] input: Received(Tiro { seq: 31, coord: Coord { row: 0, col: 5 } })
+2026-12-02 19:31:01.469 INFO  [game] peer shot 31 at A6: AGUA
+2026-12-02 19:31:01.469 INFO  [wire] SEND RESULTADO 31 AGUA
+2026-12-02 19:31:02.624 DEBUG [game] input: Shoot(Coord { row: 3, col: 8 })
+2026-12-02 19:31:02.625 INFO  [wire] SEND TIRO 31 D9
+2026-12-02 19:31:02.625 DEBUG [timer] arming result timer for seq 31
+2026-12-02 19:31:02.903 INFO  [wire] RECV RESULTADO 31 ACERTOU
+2026-12-02 19:31:02.903 DEBUG [game] input: Received(Resultado { seq: 31, result: Acertou })
+2026-12-02 19:31:02.903 DEBUG [timer] cancelled result timer for seq 31
+2026-12-02 19:31:02.903 INFO  [game] shot 31 at D9: ACERTOU
+2026-12-02 19:31:09.365 INFO  [wire] RECV TIRO 32 E5
+2026-12-02 19:31:09.366 DEBUG [game] input: Received(Tiro { seq: 32, coord: Coord { row: 4, col: 4 } })
+2026-12-02 19:31:09.366 INFO  [game] peer shot 32 at E5: AGUA
+2026-12-02 19:31:09.366 INFO  [wire] SEND RESULTADO 32 AGUA
+2026-12-02 19:31:10.225 DEBUG [game] input: Shoot(Coord { row: 3, col: 7 })
+2026-12-02 19:31:10.225 INFO  [wire] SEND TIRO 32 D8
+2026-12-02 19:31:10.225 DEBUG [timer] arming result timer for seq 32
+2026-12-02 19:31:10.517 INFO  [wire] RECV RESULTADO 32 AGUA
+2026-12-02 19:31:10.517 DEBUG [game] input: Received(Resultado { seq: 32, result: Agua })
+2026-12-02 19:31:10.517 DEBUG [timer] cancelled result timer for seq 32
+2026-12-02 19:31:10.517 INFO  [game] shot 32 at D8: AGUA
+2026-12-02 19:31:14.167 INFO  [wire] RECV TIRO 33 G3
+2026-12-02 19:31:14.168 DEBUG [game] input: Received(Tiro { seq: 33, coord: Coord { row: 6, col: 2 } })
+2026-12-02 19:31:14.168 INFO  [game] peer shot 33 at G3: AGUA
+2026-12-02 19:31:14.168 INFO  [wire] SEND RESULTADO 33 AGUA
+2026-12-02 19:31:15.686 DEBUG [game] input: Shoot(Coord { row: 3, col: 9 })
+2026-12-02 19:31:15.686 INFO  [wire] SEND TIRO 33 D10
+2026-12-02 19:31:15.686 DEBUG [timer] arming result timer for seq 33
+2026-12-02 19:31:15.908 INFO  [wire] RECV RESULTADO 33 AGUA
+2026-12-02 19:31:15.908 DEBUG [game] input: Received(Resultado { seq: 33, result: Agua })
+2026-12-02 19:31:15.908 DEBUG [timer] cancelled result timer for seq 33
+2026-12-02 19:31:15.908 INFO  [game] shot 33 at D10: AGUA
+2026-12-02 19:31:21.340 INFO  [wire] RECV TIRO 34 G1
+2026-12-02 19:31:21.340 DEBUG [game] input: Received(Tiro { seq: 34, coord: Coord { row: 6, col: 0 } })
+2026-12-02 19:31:21.340 INFO  [game] peer shot 34 at G1: AGUA
+2026-12-02 19:31:21.340 INFO  [wire] SEND RESULTADO 34 AGUA
+2026-12-02 19:31:22.317 DEBUG [game] input: Shoot(Coord { row: 4, col: 8 })
+2026-12-02 19:31:22.317 INFO  [wire] SEND TIRO 34 E9
+2026-12-02 19:31:22.317 DEBUG [timer] arming result timer for seq 34
+2026-12-02 19:31:22.722 INFO  [wire] RECV RESULTADO 34 ACERTOU
+2026-12-02 19:31:22.722 DEBUG [game] input: Received(Resultado { seq: 34, result: Acertou })
+2026-12-02 19:31:22.722 DEBUG [timer] cancelled result timer for seq 34
+2026-12-02 19:31:22.722 INFO  [game] shot 34 at E9: ACERTOU
+2026-12-02 19:31:25.541 INFO  [wire] RECV TIRO 35 H2
+2026-12-02 19:31:25.541 DEBUG [game] input: Received(Tiro { seq: 35, coord: Coord { row: 7, col: 1 } })
+2026-12-02 19:31:25.541 INFO  [game] peer shot 35 at H2: AGUA
+2026-12-02 19:31:25.541 INFO  [wire] SEND RESULTADO 35 AGUA
+2026-12-02 19:31:26.722 DEBUG [game] input: Shoot(Coord { row: 5, col: 8 })
+2026-12-02 19:31:26.722 INFO  [wire] SEND TIRO 35 F9
+2026-12-02 19:31:26.722 DEBUG [timer] arming result timer for seq 35
+2026-12-02 19:31:26.914 INFO  [wire] RECV RESULTADO 35 ACERTOU
+2026-12-02 19:31:26.914 DEBUG [game] input: Received(Resultado { seq: 35, result: Acertou })
+2026-12-02 19:31:26.914 DEBUG [timer] cancelled result timer for seq 35
+2026-12-02 19:31:26.914 INFO  [game] shot 35 at F9: ACERTOU
+2026-12-02 19:31:29.774 INFO  [wire] RECV TIRO 36 H6
+2026-12-02 19:31:29.774 DEBUG [game] input: Received(Tiro { seq: 36, coord: Coord { row: 7, col: 5 } })
+2026-12-02 19:31:29.775 INFO  [game] peer shot 36 at H6: AGUA
+2026-12-02 19:31:29.775 INFO  [wire] SEND RESULTADO 36 AGUA
+2026-12-02 19:31:32.001 DEBUG [game] input: Shoot(Coord { row: 6, col: 8 })
+2026-12-02 19:31:32.002 INFO  [wire] SEND TIRO 36 G9
+2026-12-02 19:31:32.002 DEBUG [timer] arming result timer for seq 36
+2026-12-02 19:31:33.018 INFO  [wire] RECV RESULTADO 36 AFUNDOU EN
+2026-12-02 19:31:33.019 DEBUG [game] input: Received(Resultado { seq: 36, result: Afundou { ship: EN, fim: false } })
+2026-12-02 19:31:33.019 DEBUG [timer] cancelled result timer for seq 36
+2026-12-02 19:31:33.019 INFO  [game] shot 36 at G9: AFUNDOU EN
+2026-12-02 19:31:34.442 INFO  [wire] RECV TIRO 37 H4
+2026-12-02 19:31:34.442 DEBUG [game] input: Received(Tiro { seq: 37, coord: Coord { row: 7, col: 3 } })
+2026-12-02 19:31:34.442 INFO  [game] peer shot 37 at H4: AGUA
+2026-12-02 19:31:34.442 INFO  [wire] SEND RESULTADO 37 AGUA
+2026-12-02 19:31:36.392 DEBUG [game] input: Shoot(Coord { row: 7, col: 9 })
+2026-12-02 19:31:36.393 INFO  [wire] SEND TIRO 37 H10
+2026-12-02 19:31:36.393 DEBUG [timer] arming result timer for seq 37
+2026-12-02 19:31:36.696 INFO  [wire] RECV RESULTADO 37 AGUA
+2026-12-02 19:31:36.696 DEBUG [game] input: Received(Resultado { seq: 37, result: Agua })
+2026-12-02 19:31:36.696 DEBUG [timer] cancelled result timer for seq 37
+2026-12-02 19:31:36.696 INFO  [game] shot 37 at H10: AGUA
+2026-12-02 19:31:40.526 INFO  [wire] RECV TIRO 38 F10
+2026-12-02 19:31:40.527 DEBUG [game] input: Received(Tiro { seq: 38, coord: Coord { row: 5, col: 9 } })
+2026-12-02 19:31:40.527 INFO  [game] peer shot 38 at F10: AGUA
+2026-12-02 19:31:40.527 INFO  [wire] SEND RESULTADO 38 AGUA
+2026-12-02 19:31:42.141 DEBUG [game] input: Shoot(Coord { row: 7, col: 7 })
+2026-12-02 19:31:42.141 INFO  [wire] SEND TIRO 38 H8
+2026-12-02 19:31:42.141 DEBUG [timer] arming result timer for seq 38
+2026-12-02 19:31:42.231 INFO  [wire] RECV RESULTADO 38 AGUA
+2026-12-02 19:31:42.231 DEBUG [game] input: Received(Resultado { seq: 38, result: Agua })
+2026-12-02 19:31:42.231 DEBUG [timer] cancelled result timer for seq 38
+2026-12-02 19:31:42.231 INFO  [game] shot 38 at H8: AGUA
+2026-12-02 19:32:51.038 INFO  [wire] RECV TIRO 39 A9
+2026-12-02 19:32:51.039 DEBUG [game] input: Received(Tiro { seq: 39, coord: Coord { row: 0, col: 8 } })
+2026-12-02 19:32:51.039 INFO  [game] peer shot 39 at A9: AGUA
+2026-12-02 19:32:51.039 INFO  [wire] SEND RESULTADO 39 AGUA
+2026-12-02 19:33:23.381 DEBUG [game] input: Shoot(Coord { row: 8, col: 8 })
+2026-12-02 19:33:23.381 INFO  [wire] SEND TIRO 39 I9
+2026-12-02 19:33:23.381 DEBUG [timer] arming result timer for seq 39
+2026-12-02 19:33:23.773 INFO  [wire] RECV RESULTADO 39 AGUA
+2026-12-02 19:33:23.773 DEBUG [game] input: Received(Resultado { seq: 39, result: Agua })
+2026-12-02 19:33:23.773 DEBUG [timer] cancelled result timer for seq 39
+2026-12-02 19:33:23.773 INFO  [game] shot 39 at I9: AGUA
+2026-12-02 19:34:01.698 INFO  [wire] RECV TIRO 40 B6
+2026-12-02 19:34:01.698 DEBUG [game] input: Received(Tiro { seq: 40, coord: Coord { row: 1, col: 5 } })
+2026-12-02 19:34:01.698 INFO  [game] peer shot 40 at B6: AGUA
+2026-12-02 19:34:01.698 INFO  [wire] SEND RESULTADO 40 AGUA
+2026-12-02 19:34:05.202 DEBUG [game] input: Shoot(Coord { row: 8, col: 6 })
+2026-12-02 19:34:05.202 INFO  [wire] SEND TIRO 40 I7
+2026-12-02 19:34:05.202 DEBUG [timer] arming result timer for seq 40
+2026-12-02 19:34:05.587 INFO  [wire] RECV RESULTADO 40 AGUA
+2026-12-02 19:34:05.587 DEBUG [game] input: Received(Resultado { seq: 40, result: Agua })
+2026-12-02 19:34:05.587 DEBUG [timer] cancelled result timer for seq 40
+2026-12-02 19:34:05.587 INFO  [game] shot 40 at I7: AGUA
+2026-12-02 19:34:18.693 INFO  [wire] RECV TIRO 41 D10
+2026-12-02 19:34:18.694 DEBUG [game] input: Received(Tiro { seq: 41, coord: Coord { row: 3, col: 9 } })
+2026-12-02 19:34:18.694 INFO  [game] peer shot 41 at D10: AGUA
+2026-12-02 19:34:18.694 INFO  [wire] SEND RESULTADO 41 AGUA
+2026-12-02 19:34:20.190 DEBUG [game] input: Shoot(Coord { row: 9, col: 7 })
+2026-12-02 19:34:20.190 INFO  [wire] SEND TIRO 41 J8
+2026-12-02 19:34:20.190 DEBUG [timer] arming result timer for seq 41
+2026-12-02 19:34:20.537 INFO  [wire] RECV RESULTADO 41 AGUA
+2026-12-02 19:34:20.537 DEBUG [game] input: Received(Resultado { seq: 41, result: Agua })
+2026-12-02 19:34:20.537 DEBUG [timer] cancelled result timer for seq 41
+2026-12-02 19:34:20.537 INFO  [game] shot 41 at J8: AGUA
+2026-12-02 19:37:57.331 INFO  [wire] RECV TIRO 42 H9
+2026-12-02 19:37:57.331 DEBUG [game] input: Received(Tiro { seq: 42, coord: Coord { row: 7, col: 8 } })
+2026-12-02 19:37:57.331 INFO  [game] peer shot 42 at H9: AGUA
+2026-12-02 19:37:57.332 INFO  [wire] SEND RESULTADO 42 AGUA
+2026-12-02 19:38:01.190 DEBUG [game] input: Shoot(Coord { row: 6, col: 5 })
+2026-12-02 19:38:01.190 INFO  [wire] SEND TIRO 42 G6
+2026-12-02 19:38:01.190 DEBUG [timer] arming result timer for seq 42
+2026-12-02 19:38:01.518 INFO  [wire] RECV RESULTADO 42 ACERTOU
+2026-12-02 19:38:01.519 DEBUG [game] input: Received(Resultado { seq: 42, result: Acertou })
+2026-12-02 19:38:01.519 DEBUG [timer] cancelled result timer for seq 42
+2026-12-02 19:38:01.519 INFO  [game] shot 42 at G6: ACERTOU
+2026-12-02 19:38:07.559 INFO  [wire] RECV TIRO 43 G7
+2026-12-02 19:38:07.559 DEBUG [game] input: Received(Tiro { seq: 43, coord: Coord { row: 6, col: 6 } })
+2026-12-02 19:38:07.560 INFO  [game] peer shot 43 at G7: AGUA
+2026-12-02 19:38:07.560 INFO  [wire] SEND RESULTADO 43 AGUA
+2026-12-02 19:38:09.762 DEBUG [game] input: Shoot(Coord { row: 5, col: 5 })
+2026-12-02 19:38:09.762 INFO  [wire] SEND TIRO 43 F6
+2026-12-02 19:38:09.762 DEBUG [timer] arming result timer for seq 43
+2026-12-02 19:38:10.190 INFO  [wire] RECV RESULTADO 43 AFUNDOU DE
+2026-12-02 19:38:10.190 DEBUG [game] input: Received(Resultado { seq: 43, result: Afundou { ship: DE, fim: false } })
+2026-12-02 19:38:10.191 DEBUG [timer] cancelled result timer for seq 43
+2026-12-02 19:38:10.191 INFO  [game] shot 43 at F6: AFUNDOU DE
+2026-12-02 19:38:24.225 INFO  [wire] RECV TIRO 44 B3
+2026-12-02 19:38:24.225 DEBUG [game] input: Received(Tiro { seq: 44, coord: Coord { row: 1, col: 2 } })
+2026-12-02 19:38:24.225 INFO  [game] peer shot 44 at B3: AGUA
+2026-12-02 19:38:24.225 INFO  [wire] SEND RESULTADO 44 AGUA
+2026-12-02 19:38:25.658 DEBUG [game] input: Shoot(Coord { row: 0, col: 2 })
+2026-12-02 19:38:25.658 INFO  [wire] SEND TIRO 44 A3
+2026-12-02 19:38:25.658 DEBUG [timer] arming result timer for seq 44
+2026-12-02 19:38:26.022 INFO  [wire] RECV RESULTADO 44 ACERTOU
+2026-12-02 19:38:26.022 DEBUG [game] input: Received(Resultado { seq: 44, result: Acertou })
+2026-12-02 19:38:26.022 DEBUG [timer] cancelled result timer for seq 44
+2026-12-02 19:38:26.022 INFO  [game] shot 44 at A3: ACERTOU
+2026-12-02 19:38:29.576 INFO  [wire] RECV TIRO 45 A8
+2026-12-02 19:38:29.576 DEBUG [game] input: Received(Tiro { seq: 45, coord: Coord { row: 0, col: 7 } })
+2026-12-02 19:38:29.576 INFO  [game] peer shot 45 at A8: AGUA
+2026-12-02 19:38:29.576 INFO  [wire] SEND RESULTADO 45 AGUA
+2026-12-02 19:38:30.530 DEBUG [game] input: Shoot(Coord { row: 0, col: 3 })
+2026-12-02 19:38:30.530 INFO  [wire] SEND TIRO 45 A4
+2026-12-02 19:38:30.530 DEBUG [timer] arming result timer for seq 45
+2026-12-02 19:38:31.009 INFO  [wire] RECV RESULTADO 45 AFUNDOU DE FIM
+2026-12-02 19:38:31.009 INFO  [wire] RECV FROTA PA:E5:V EN:D9:V CR:C4:H CR:D7:V DE:A3:H DE:F6:V
+2026-12-02 19:38:31.009 DEBUG [game] input: Received(Resultado { seq: 45, result: Afundou { ship: DE, fim: true } })
+2026-12-02 19:38:31.009 DEBUG [timer] cancelled result timer for seq 45
+2026-12-02 19:38:31.009 INFO  [game] shot 45 at A4: AFUNDOU DE FIM
+2026-12-02 19:38:31.009 INFO  [game] game over: Won
+2026-12-02 19:38:31.009 INFO  [wire] SEND FROTA PA:A1:H EN:C8:V CR:F5:V CR:D1:H DE:D4:H DE:D6:H
+2026-12-02 19:38:31.009 DEBUG [game] input: Received(Frota([Ship { kind: PA, start: Coord { row: 4, col: 4 }, orientation: Vertical }, Ship { kind: EN, start: Coord { row: 3, col: 8 }, orientation: Vertical }, Ship { kind: CR, start: Coord { row: 2, col: 3 }, orientation: Horizontal }, Ship { kind: CR, start: Coord { row: 3, col: 6 }, orientation: Vertical }, Ship { kind: DE, start: Coord { row: 0, col: 2 }, orientation: Horizontal }, Ship { kind: DE, start: Coord { row: 5, col: 5 }, orientation: Vertical }]))
+2026-12-02 19:38:31.010 INFO  [game] peer's FROTA matches all its answers
+2026-12-02 19:38:31.010 INFO  [wire] SEND TCHAU
+2026-12-02 19:38:31.010 INFO  [game] game closed: game over: you won
+2026-12-02 19:38:31.215 INFO  [battleship_net::reader] reader stopped: connection closed by peer
+2026-12-02 19:38:31.215 INFO  [battleship_net::session] session: ended
+2026-12-02 19:38:48.527 INFO  [battleship_ui] ui closed: fim de jogo, você venceu
